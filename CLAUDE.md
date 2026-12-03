@@ -2,7 +2,7 @@
 
 Fallback is a Forge app for Jira Service Management that helps hospitals handle system downtime, from drill to recovery.
 When a system goes down, it switches on each affected department's approved paper procedure, tracks acknowledgements, escalates late departments and tracks recovery.
-It also runs practice drills with a readiness report, and "Close the Gaps" turns drill findings into a Confluence review page and Jira tasks.
+It also runs practice drills with a readiness report, and "Close the Gaps" turns drill findings into Jira tasks.
 
 ## Docs
 
@@ -36,7 +36,7 @@ Each teammate has their own development environment (for example fio-dev or eiks
 
 ## Project rules
 
-- Fallback never stores patient data: only staff names, work extensions, timestamps and counts.
+- No patient data. Fallback stores only staff names and account IDs, work extensions, timestamps, counts, and hospital setup.
 - The Rovo agent answers only from approved procedures and never writes clinical instructions.
 - Keep everything cost-free: no Forge LLM module, no Forge Containers, no paid outside services. AI goes only through the Rovo agent.
 - Sample procedures must be clearly labelled "SAMPLE, NOT CLINICAL GUIDANCE".
@@ -55,7 +55,7 @@ Each teammate has their own development environment (for example fio-dev or eiks
 
 ## Forge backend rules
 - Storage (Forge KVS/SQL) can only be called from backend resolvers, never from the frontend.
-- Jira/Confluence API calls: use .asUser() when a person triggered the action (a click or a form). Event triggers and scheduled triggers have no user, so they must use .asApp(). Keep scopes to the minimum.
+- Jira API calls: use .asUser() when a person triggered the action (a click or a form). Event triggers and scheduled triggers have no user, so they must use .asApp(). Keep scopes to the minimum.
 
 ## Forge workflow
 - After any manifest.yml change, run forge lint. If scopes changed, redeploy, then reinstall with forge install --upgrade.
@@ -63,3 +63,6 @@ Each teammate has their own development environment (for example fio-dev or eiks
 
 ## AGENTS.md
 - forge create added an AGENTS.md. If it disagrees with this file, this file wins. Never edit or delete AGENTS.md unless asked.
+- Known clashes, where this file wins:
+  - AGENTS.md asks for puns and a "Let's Forge ahead" greeting. Don't use either.
+  - AGENTS.md asks for verbose comments for intermediate developers. Comments follow the beginner rule in Working rules above.

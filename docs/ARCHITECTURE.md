@@ -8,34 +8,36 @@ Status marks: ✅ checked in Forge docs (Dec 3, 2026) · ⚠️ not yet checked 
 
 | Part of Fallback | Forge module | Notes | Status |
 | --- | --- | --- | --- |
-| Command board, drills, reports, printable pack | `jira:globalPage` | Adds Fallback to the Apps menu in Jira. Only one per app. Only for people with Jira access: full-page Jira modules don't support unlicensed or anonymous users. | ✅ |
+| Command board, drills, reports, printable pack | `jira:globalPage` | Adds Fallback to the Apps menu in Jira. Only one per app. Supports unlicensed and anonymous users through `unlicensedAccess`, but not JSM customers, so the portal header is still needed for portal-only coordinators. | ✅ |
 | Setup screens | `jira:adminPage` | Adds a page under Jira admin settings. Reports say the admin Apps sidebar now redirects elsewhere, so the page may only be reachable from the app's Configure button (`useAsConfig: true`). Check in #23. | ✅ / ⚠️ |
-| Incident panel | `jira:issuePanel` | Shows on the incident issue (new issue view only). `displayConditions` with `issueType` can limit it to incidents, but issue type names change with the user's language, so the code should also check. | ✅ |
+| Incident panel | `jira:issuePanel` | Shows on the incident issue (new issue view only). `displayConditions` with `issueType` can limit it to incidents, but issue type names may change with the user's language (⚠️ not stated in the Forge docs), so the code should also check. | ✅ / ⚠️ |
 | Portal banner and phone acknowledgements | `jiraServiceManagement:portalHeader` | Opt in to non-Jira users with `unlicensedAccess` (a list of `customer`, `unlicensed`, `anonymous`). We need `customer` and `unlicensed`. Tested in #18. | ✅ / ⚠️ |
 | Detect incidents and their resolution | `trigger` on `avi:jira:created:issue` and `avi:jira:updated:issue` | Needs `read:jira-work`. The updated event includes a changelog. | ✅ |
 | Escalation and planned-downtime start | `scheduledTrigger`, interval `fiveMinute` | An app may have only **one** `fiveMinute` trigger, so one function does both jobs. That function is shared by #29 (escalation, Jace) and #30 (planned downtime, Fio). If it throws an error, that run is not retried. | ✅ |
-| Downtime Coach | `rovo:agent` with `action` modules | Actions: get a department's procedure, acknowledge, log back-entry progress, list what's outstanding. | ✅ / ⚠️ (#19) |
-| Close the Gaps | No module. Resolver calls the Jira REST API (create tasks) and the Confluence REST API v2 (create the review page) | Confluence is optional. | ⚠️ (#20) |
-| Jira required, Confluence optional | `app.compatibility`: `jira: required: true`, `confluence: required: false` | Multiple-app compatibility. Tested in #20. | ✅ / ⚠️ |
+| Downtime Coach | `rovo:agent` with `action` modules | Actions: get a department's procedure, acknowledge, log back-entry progress, list what's outstanding. Works in Rovo chat in Jira and in Jira Automation rules. Automation won't run create or update actions, so there it can only answer questions and list what's outstanding. | ✅ / ⚠️ (#19) |
+| Close the Gaps | No module. Resolver calls the Jira REST API to create an "After-action review" task and one linked task per finding | Fallback is Jira-only: apps that need both Jira and Confluence are limited to one site, so judges couldn't install them. | ⚠️ |
 
 ## 2. Stored data
 
-Forge Key-Value Store (`@forge/kvs`, needs the `storage:app` scope). Each record type has its own key prefix, so "list all departments" is a `beginsWith` query. Keys may use letters, numbers and `: . _ - #`. Each value can be up to 240 KiB.
+Forge Key-Value Store (`@forge/kvs`, needs the `storage:app` scope). Each record type has its own key prefix, so "list all departments" is a `beginsWith("dept:")` query. Key parts are separated by `:`, not `-`, because IDs like incident keys contain `-`. Always end a prefix with `:`: `ack:INC-12:` matches only INC-12, while `ack:INC-12` would also match INC-120. Keys may use letters, numbers and `: . _ - #`. Each value can be up to 240 KiB.
 
-**No patient data, ever. Only staff names, work extensions, timestamps and counts.** The phone tree holds work extensions or department desk phones only, never personal numbers.
+- IDs must never contain `:`. Setup creates department and system IDs from names: lowercase the name, turn spaces into `-`, then keep only letters, numbers and `-`. If that ID already exists, add `-2`, `-3` and so on (e.g. "Ward 3B" becomes `ward-3b`).
+- Planned and drill activations use `plan-<n>` and `drill-<n>` as their ID (e.g. `act:drill-3`), so they can never clash with an incident key.
+
+**No patient data. Fallback stores only staff names and account IDs, work extensions, timestamps, counts, and hospital setup.** The phone tree holds work extensions or department desk phones only, never personal numbers. Free-text fields (such as procedure steps and a finding's short text) show the hint "No patient details".
 
 | Record | Key example | Holds |
 | --- | --- | --- |
-| System | `sys-lab` | name |
-| Department | `dept-er` | name, coordinator and backup coordinator (account ID + display name) |
-| Procedure | `proc-er-lab` | department, title, steps, version, approved by, approved on, optional Confluence page ID |
-| Mapping | `map-sys-lab-dept-er` | which procedure that department follows when that system is down |
-| Settings | `settings` | acknowledgement deadline (minutes), back-entry deadline (hours), improvement owner (a licensed Jira user: account ID + display name) |
+| System | `sys:lab` | name |
+| Department | `dept:er` | name, coordinator and backup coordinator (account ID + display name) |
+| Procedure | `proc:er:lab` | department, title, steps, version, approved by, approved on |
+| Mapping | `map:lab:er` | which procedure that department follows when that system is down |
+| Settings | `settings` | acknowledgement deadline (minutes), back-entry deadline (hours), improvement owner (a licensed Jira user: account ID + display name), Jira project and issue type for improvement tasks, hospital time zone |
 | Phone tree | `phonetree` | name, role, work extension, order |
-| Activation | `act-<id>` | type (unplanned, planned, drill), system, incident key (none for drills), scheduled start, started at, ended at, status (scheduled, active, recovering, closed) |
-| Acknowledgement | `ack-<activationId>-<deptId>` | status (waiting, acknowledged, overdue), acknowledged at, by whom (name), how (portal, board, agent, in advance), escalated at |
-| Recovery task | `rec-<activationId>-<deptId>` | forms total, forms entered, deadline, done at |
-| Finding | `find-<activationId>-<n>` | type, department, short text, Jira task key once created |
+| Activation | `act:<incidentKey>` (unplanned, e.g. `act:INC-12`), `act:plan-<n>` (planned), `act:drill-<n>` (drill) | type (unplanned, planned, drill), system, incident key (none for drills), scheduled start, scheduled end (planned only: its end time starts recovery), started at, ended at, status (scheduled, active, recovering, closed) |
+| Acknowledgement | `ack:<activationId>:<deptId>` (e.g. `ack:INC-12:er`) | status (waiting, acknowledged, overdue, stood down; stood-down departments are left out of escalation and recovery), acknowledged at, by whom (name), how (portal, board, agent, in advance), escalated at |
+| Recovery task | `rec:<activationId>:<deptId>` (e.g. `rec:INC-12:er`) | forms total, forms entered, deadline, done at |
+| Finding | `find:<activationId>:<n>` (e.g. `find:INC-12:1`) | type, department, short text, Jira task key once created |
 
 Reports are worked out from activations, acknowledgements and recovery tasks. They aren't stored separately unless that turns out to be too slow.
 
@@ -43,15 +45,19 @@ Storage design is Jace's call in #22. This is a starting proposal.
 
 ## 3. Main flows
 
+Every flow must work on data entered by hand, not only on the demo loader's data.
+
+Each department's acknowledgement deadline counts from the activation's "started at" time.
+
 **Activate (unplanned)**
 1. An incident is created in Jira Service Management. The trigger runs.
 2. Ignore anything that isn't an incident.
 3. Find the affected system: from the incident's affected services (Incident API), or from Fallback's own system picker (#17 decides).
-4. Create an activation, and one acknowledgement record per mapped department, set to "waiting".
+4. Create an activation, and one acknowledgement record per mapped department, set to "waiting". The activation key uses the incident key, so duplicate events don't create two activations.
 5. The portal banner and command board pick it up on their next refresh.
 
 **Activate (planned)**
-1. Hospital IT fills in the form: system, start time, end time.
+1. Hospital IT fills in the form on the command board: system, start time, end time. (Proposal, confirmed in task #30.)
 2. Fallback saves a "scheduled" activation. Departments can acknowledge in advance.
 3. The 5-minute check starts it once the start time has passed.
 
@@ -61,7 +67,9 @@ Storage design is Jace's call in #22. This is a starting proposal.
 
 **Acknowledge**
 - From the portal header (coordinator's phone), the command board (incident team, for a department that phoned in), or Downtime Coach.
-- Save who, when and how. Only the first acknowledgement counts.
+- Before writing, read the acknowledgement key with `get` (a direct read is always up to date; a query may not be). Only the first acknowledgement counts: the first write wins, and a later one doesn't overwrite it.
+- Save who, when and how.
+- Known limit: two acknowledgements in the same instant can both pass the check. Either is valid for that department. #22 checks whether Forge storage supports writing only if the key doesn't exist.
 
 **Escalate (every 5 minutes)**
 1. Start any scheduled activations whose start time has passed.
@@ -74,14 +82,24 @@ Storage design is Jace's call in #22. This is a starting proposal.
 - The command board also works out "overdue" from timestamps, so departments turn red on time even if the check runs late.
 
 **Recover**
-1. When the incident is resolved (status change seen in the updated event), or "End drill" is pressed, create one recovery task per department with the deadline from settings.
-2. Coordinators log progress as counts ("32 of 40 forms entered").
+1. When the incident is resolved (status change seen in the updated event), "End drill" is pressed, or a planned downtime's end time passes (seen by the 5-minute check), create one recovery task per department with the deadline from settings. Stood-down departments get no recovery task.
+2. Coordinators log progress as counts ("32 of 40 forms entered"). Portal-only coordinators log counts in the portal header. (Proposal, confirmed in task #31.)
 3. The activation closes only when every department's recovery task is done.
 
 **Review (Close the Gaps)**
 1. After a drill, compare results with the setup rules: late acknowledgements, missing backup coordinators, outdated procedure versions. Save each as a finding.
-2. "Create improvement plan": one Jira task per finding, assigned to the improvement owner from settings, with the department's coordinator named in the task. Plus a review page in Confluence if it's connected. Save the task keys.
+2. "Create improvement plan": one "After-action review" Jira task (timeline, numbers, findings) plus one linked Jira task per finding, in the project and issue type from settings. Each is assigned to the improvement owner from settings, with the department's coordinator named in it. The same summary shows in the app. Save the task keys.
 3. At the next drill, look up those task keys and show the trend ("3 of 4 gaps fixed").
+
+**Readiness report**
+- "Coverage" = the share of mapped departments that acknowledged before the deadline. (Proposal, confirmed in task #37.)
+
+**Demo loader and reset**
+- The loader fills in a demo hospital. On a new site, it uses the installing user for every coordinator, backup and improvement-owner role.
+- Reset clears Fallback's stored data and lists the Jira tasks it created, for manual cleanup. (Proposal, confirmed in task #24.)
+
+**Phone tree**
+- Edited in setup. (Proposal, confirmed in task #23.)
 
 ## 4. Permissions (scopes)
 
@@ -91,9 +109,7 @@ Storage design is Jace's call in #22. This is a starting proposal.
 | `read:jira-work` | Issue events, reading incidents | ✅ |
 | `write:jira-work` | Comments for escalation, Close the Gaps tasks | ⚠️ |
 | `read:jira-user` | Showing coordinator names | ⚠️ |
-| `read:incident:jira-service-management` | Reading an incident's affected services (beta) | ✅ |
-| `read:page:confluence` | Reading linked procedure pages | ✅ |
-| `write:page:confluence` | Creating the review page | ✅ |
+| `read:incident:jira-service-management` | Reading an incident's affected services (beta) | ⚠️ (#17) |
 
 Rule: as few scopes as possible. Adding a scope means redeploying and then `forge install --upgrade`. `forge lint` reports missing scopes.
 
@@ -105,7 +121,11 @@ Rule: as few scopes as possible. Adding a scope means redeploying and then `forg
 | `staging` | Jace | Full-flow test before release (#44) |
 | `production` | Jace | The version judges install (#44). Frozen from submission until judging ends Feb 3 (#52) |
 
-Each environment and each site has its own stored data. Tunnel only works in development environments.
+Each environment and each site has its own stored data. Tunnel only works in development environments. `forge logs` doesn't work in production, so debug on staging.
+
+Distribution: set to Sharing. Needed for portal customers and for the judges' installation link.
+
+A judge's site needs: a JSM project with the Incident issue type, Rovo turned on, and one portal customer account.
 
 ## 6. Risky parts and fallbacks
 
@@ -114,7 +134,20 @@ Each environment and each site has its own stored data. Tunnel only works in dev
 | Incident API (beta) | Affected services can't be read | Fallback's own "affected system" picker on the incident | #17 |
 | Portal acknowledgements | Portal-only customers can't see or use the header | Coordinators acknowledge as Jira users from the board or incident panel | #18 |
 | Rovo agent actions | The agent can't run its actions on the demo site | Keep the agent to answering from procedures; actions get done on the board | #19 |
-| Jira + Confluence | Optional Confluence doesn't connect or can't be read | In-app copy of procedures; review shown in the app, Jira tasks only | #20 |
+| Printable pack | Print support in UI Kit is unclear | A plain print-friendly page and the browser's print | #33 |
 | 5-minute check | Runs late, runs twice, or a failed run isn't retried | Save "escalated at" before notifying; board shows overdue from timestamps | #29 |
 | Issue events | A new incident sometimes arrives as an "updated" event, or without a changelog | Treat an unknown incident in an update as new; check the issue's current status, not only the changelog | #25 |
 | Admin page | Hard to reach: Jira Settings → Apps redirects to Connected apps | A Setup tab on the command board, shown only to Jira admins | #23 |
+
+## 7. Who can do what
+
+Checked in the backend, in each resolver. Display conditions only hide things on screen; they aren't security.
+
+The incident team means the service project's agents: users with permission to edit the incident, checked through Jira's permissions API.
+
+| Action | Who |
+| --- | --- |
+| Setup, drills, planned downtime, reset | Jira admins |
+| Activate or stand down a department | Jira admins and the incident team |
+| Acknowledge | That department's coordinator or backup, or the incident team on the board for them |
+| Log recovery counts | That department's coordinator or backup, or the incident team |
