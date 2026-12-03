@@ -36,7 +36,7 @@ Each teammate has their own development environment (for example fio-dev or eiks
 
 ## Project rules
 
-- Fallback never stores patient data: only staff names, timestamps and counts.
+- Fallback never stores patient data: only staff names, work extensions, timestamps and counts.
 - The Rovo agent answers only from approved procedures and never writes clinical instructions.
 - Keep everything cost-free: no Forge LLM module, no Forge Containers, no paid outside services. AI goes only through the Rovo agent.
 - Sample procedures must be clearly labelled "SAMPLE, NOT CLINICAL GUIDANCE".

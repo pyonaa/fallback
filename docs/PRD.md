@@ -72,7 +72,7 @@ Everything below is a must-have. The one should-have is linking procedures to Co
 
 ## 4. What's left out
 
-- Patient data of any kind
+- Patient data of any kind. Fallback stores only staff names, work extensions, timestamps and counts.
 - Integrations with real hospital systems
 - SMS alerts
 - AI-written instructions
