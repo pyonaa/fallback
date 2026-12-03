@@ -1,0 +1,278 @@
+{
+  "label": "SAMPLE, NOT CLINICAL GUIDANCE",
+  "systems": [
+    {
+      "id": "lab-orders",
+      "name": "Lab orders"
+    },
+    {
+      "id": "pharmacy",
+      "name": "Pharmacy"
+    },
+    {
+      "id": "patient-records",
+      "name": "Patient records"
+    }
+  ],
+  "departments": [
+    {
+      "id": "emergency",
+      "name": "Emergency",
+      "coordinator": {
+        "name": "Carla Dimaano",
+        "extension": "2101"
+      },
+      "backup": {
+        "name": "Rafael Ilagan",
+        "extension": "2102"
+      }
+    },
+    {
+      "id": "ward-3b",
+      "name": "Ward 3B",
+      "coordinator": {
+        "name": "Joanna Pascual",
+        "extension": "3301"
+      },
+      "backup": {
+        "name": "Miguel Soriano",
+        "extension": "3302"
+      }
+    },
+    {
+      "id": "icu",
+      "name": "ICU",
+      "coordinator": {
+        "name": "Teresa Macaraeg",
+        "extension": "2201"
+      },
+      "backup": null
+    },
+    {
+      "id": "laboratory",
+      "name": "Laboratory",
+      "coordinator": {
+        "name": "Ramon Agcaoili",
+        "extension": "2401"
+      },
+      "backup": {
+        "name": "Bea Cruzado",
+        "extension": "2402"
+      }
+    },
+    {
+      "id": "pharmacy",
+      "name": "Pharmacy",
+      "coordinator": {
+        "name": "Nina Valderama",
+        "extension": "2501"
+      },
+      "backup": {
+        "name": "Paolo Bautista",
+        "extension": "2502"
+      }
+    },
+    {
+      "id": "outpatient-clinic",
+      "name": "Outpatient Clinic",
+      "coordinator": {
+        "name": "Grace Ylagan",
+        "extension": "2601"
+      },
+      "backup": {
+        "name": "Daniel Mercado",
+        "extension": "2602"
+      }
+    }
+  ],
+  "procedures": [
+    {
+      "departmentId": "emergency",
+      "systemId": "lab-orders",
+      "title": "Emergency: Lab orders downtime",
+      "label": "SAMPLE, NOT CLINICAL GUIDANCE",
+      "version": "v3",
+      "approvedBy": "Downtime Planning Committee",
+      "approvedOn": "2026-09-15",
+      "steps": [
+        "Tell all Emergency staff at the nurses' station that lab orders are on paper.",
+        "Use the blue paper lab request form (LAB-1) for every lab order.",
+        "Tick the \"Urgent\" box on the form for urgent requests.",
+        "Send each form with its specimen to the Laboratory by runner.",
+        "For urgent requests, also call the Laboratory desk at ext. 2401.",
+        "Keep the form's carbon copy in the Emergency downtime tray.",
+        "Write results phoned in by the Laboratory in the paper results log.",
+        "Count the forms in the tray every hour, for back-entry later."
+      ]
+    },
+    {
+      "departmentId": "ward-3b",
+      "systemId": "lab-orders",
+      "title": "Ward 3B: Lab orders downtime",
+      "label": "SAMPLE, NOT CLINICAL GUIDANCE",
+      "version": "v2",
+      "approvedBy": "Downtime Planning Committee",
+      "approvedOn": "2026-10-02",
+      "steps": [
+        "The charge nurse tells the ward team that lab orders are on paper.",
+        "Use the blue paper lab request form (LAB-1) for every lab order.",
+        "Batch routine forms for the runner's hourly round.",
+        "For urgent requests, call the Laboratory desk at ext. 2401.",
+        "Keep carbon copies in the Ward 3B downtime folder.",
+        "Write phoned results in the paper results log at the nurses' station."
+      ]
+    },
+    {
+      "departmentId": "icu",
+      "systemId": "lab-orders",
+      "title": "ICU: Lab orders downtime",
+      "label": "SAMPLE, NOT CLINICAL GUIDANCE",
+      "version": "v2",
+      "approvedBy": "Downtime Planning Committee",
+      "approvedOn": "2026-08-20",
+      "steps": [
+        "Tell the ICU team that lab orders are on paper.",
+        "Use the blue paper lab request form (LAB-1) for every lab order.",
+        "Call the Laboratory desk at ext. 2401 for every request sent.",
+        "Send forms and specimens by the ICU's own runner.",
+        "Write phoned results in the ICU paper results log.",
+        "Keep carbon copies in the ICU downtime folder for back-entry."
+      ]
+    },
+    {
+      "departmentId": "laboratory",
+      "systemId": "lab-orders",
+      "title": "Laboratory: Lab orders downtime",
+      "label": "SAMPLE, NOT CLINICAL GUIDANCE",
+      "version": "v1",
+      "approvedBy": "Downtime Planning Committee",
+      "approvedOn": "2024-03-12",
+      "steps": [
+        "Switch reception to paper intake. Accept only LAB-1 forms.",
+        "Stamp each form with the time it arrived.",
+        "Log every form in the paper intake register.",
+        "Phone urgent results to the requesting department's extension.",
+        "Send routine results back on paper with the hourly runner.",
+        "Keep all forms in order of arrival for back-entry.",
+        "Count logged forms at each shift change."
+      ]
+    },
+    {
+      "departmentId": "pharmacy",
+      "systemId": "pharmacy",
+      "title": "Pharmacy: Pharmacy system downtime",
+      "label": "SAMPLE, NOT CLINICAL GUIDANCE",
+      "version": "v4",
+      "approvedBy": "Downtime Planning Committee",
+      "approvedOn": "2026-11-05",
+      "steps": [
+        "Tell Pharmacy staff that medication orders are on paper.",
+        "Accept only signed paper medication order forms (RX-1).",
+        "Stamp each form with the time it arrived.",
+        "Use the printed medication list kept in the downtime binder.",
+        "Call the ordering department's extension with any question about a form.",
+        "File forms in order of arrival for back-entry.",
+        "Count filed forms every two hours."
+      ]
+    },
+    {
+      "departmentId": "outpatient-clinic",
+      "systemId": "patient-records",
+      "title": "Outpatient Clinic: Patient records downtime",
+      "label": "SAMPLE, NOT CLINICAL GUIDANCE",
+      "version": "v2",
+      "approvedBy": "Downtime Planning Committee",
+      "approvedOn": "2026-09-28",
+      "steps": [
+        "Tell front-desk and clinic staff that patient records are on paper.",
+        "Use the printed appointment list made at the end of the previous day.",
+        "Use the paper visit form (OPD-1) for every visit.",
+        "Keep completed visit forms in the downtime tray at the front desk.",
+        "Phone the IT Service Desk at ext. 1000 if the outage lasts past one hour.",
+        "Count visit forms at the end of the day for back-entry."
+      ]
+    }
+  ],
+  "mapping": [
+    {
+      "systemId": "lab-orders",
+      "departmentId": "emergency"
+    },
+    {
+      "systemId": "lab-orders",
+      "departmentId": "ward-3b"
+    },
+    {
+      "systemId": "lab-orders",
+      "departmentId": "icu"
+    },
+    {
+      "systemId": "lab-orders",
+      "departmentId": "laboratory"
+    },
+    {
+      "systemId": "pharmacy",
+      "departmentId": "pharmacy"
+    },
+    {
+      "systemId": "patient-records",
+      "departmentId": "outpatient-clinic"
+    }
+  ],
+  "phoneTree": [
+    {
+      "order": 1,
+      "name": "Leo Sarmiento",
+      "role": "Incident lead, IT Service Desk",
+      "extension": "1000"
+    },
+    {
+      "order": 2,
+      "name": "Ana Robles",
+      "role": "House nursing supervisor",
+      "extension": "1100"
+    },
+    {
+      "order": 3,
+      "name": "Carla Dimaano",
+      "role": "Emergency coordinator",
+      "extension": "2101"
+    },
+    {
+      "order": 4,
+      "name": "Joanna Pascual",
+      "role": "Ward 3B coordinator",
+      "extension": "3301"
+    },
+    {
+      "order": 5,
+      "name": "Teresa Macaraeg",
+      "role": "ICU coordinator",
+      "extension": "2201"
+    },
+    {
+      "order": 6,
+      "name": "Ramon Agcaoili",
+      "role": "Laboratory coordinator",
+      "extension": "2401"
+    },
+    {
+      "order": 7,
+      "name": "Nina Valderama",
+      "role": "Pharmacy coordinator",
+      "extension": "2501"
+    },
+    {
+      "order": 8,
+      "name": "Grace Ylagan",
+      "role": "Outpatient Clinic coordinator",
+      "extension": "2601"
+    }
+  ],
+  "settings": {
+    "ackDeadlineMinutes": 10,
+    "backEntryDeadlineHours": 24,
+    "procedureReviewMonths": 12,
+    "timeZone": "Asia/Manila"
+  }
+}

@@ -28,15 +28,15 @@ Forge Key-Value Store (`@forge/kvs`, needs the `storage:app` scope). Each record
 
 | Record | Key example | Holds |
 | --- | --- | --- |
-| System | `sys:lab` | name |
-| Department | `dept:er` | name, coordinator and backup coordinator (account ID + display name) |
-| Procedure | `proc:er:lab` | department, title, steps, version, approved by, approved on |
-| Mapping | `map:lab:er` | which procedure that department follows when that system is down |
-| Settings | `settings` | acknowledgement deadline (minutes), back-entry deadline (hours), improvement owner (a licensed Jira user: account ID + display name), Jira project and issue type for improvement tasks, hospital time zone |
+| System | `sys:lab-orders` | name |
+| Department | `dept:emergency` | name, coordinator and backup coordinator (account ID + display name) |
+| Procedure | `proc:emergency:lab-orders` | department, title, steps, version, approved by, approved on |
+| Mapping | `map:lab-orders:emergency` | which procedure that department follows when that system is down |
+| Settings | `settings` | acknowledgement deadline (minutes), back-entry deadline (hours), improvement owner (a licensed Jira user: account ID + display name), Jira project and issue type for improvement tasks, hospital time zone, procedure review period in months (procedureReviewMonths, used by Close the Gaps #53 to flag outdated procedures) |
 | Phone tree | `phonetree` | name, role, work extension, order |
 | Activation | `act:<incidentKey>` (unplanned, e.g. `act:INC-12`), `act:plan-<n>` (planned), `act:drill-<n>` (drill) | type (unplanned, planned, drill), system, incident key (none for drills), scheduled start, scheduled end (planned only: its end time starts recovery), started at, ended at, status (scheduled, active, recovering, closed) |
-| Acknowledgement | `ack:<activationId>:<deptId>` (e.g. `ack:INC-12:er`) | status (waiting, acknowledged, overdue, stood down; stood-down departments are left out of escalation and recovery), acknowledged at, by whom (name), how (portal, board, agent, in advance), escalated at |
-| Recovery task | `rec:<activationId>:<deptId>` (e.g. `rec:INC-12:er`) | forms total, forms entered, deadline, done at |
+| Acknowledgement | `ack:<activationId>:<deptId>` (e.g. `ack:INC-12:emergency`) | status (waiting, acknowledged, overdue, stood down; stood-down departments are left out of escalation and recovery), acknowledged at, by whom (name), how (portal, board, agent, in advance), escalated at |
+| Recovery task | `rec:<activationId>:<deptId>` (e.g. `rec:INC-12:emergency`) | forms total, forms entered, deadline, done at |
 | Finding | `find:<activationId>:<n>` (e.g. `find:INC-12:1`) | type, department, short text, Jira task key once created |
 
 Reports are worked out from activations, acknowledgements and recovery tasks. They aren't stored separately unless that turns out to be too slow.
@@ -95,7 +95,8 @@ Each department's acknowledgement deadline counts from the activation's "started
 - "Coverage" = the share of mapped departments that acknowledged before the deadline. (Proposal, confirmed in task #37.)
 
 **Demo loader and reset**
-- The loader fills in a demo hospital. On a new site, it uses the installing user for every coordinator, backup and improvement-owner role.
+- The loader fills in a demo hospital. On a new site, it uses the installing user for the coordinator, backup and improvement-owner roles.
+- The loader puts the installing user only into roles that have a name in the demo content; a role left null stays empty.
 - Reset clears Fallback's stored data and lists the Jira tasks it created, for manual cleanup. (Proposal, confirmed in task #24.)
 
 **Phone tree**
