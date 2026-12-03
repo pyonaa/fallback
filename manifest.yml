@@ -12,6 +12,10 @@ modules:
 resources:
   - key: main
     path: src/frontend/index.jsx
+permissions:
+  scopes:
+    # Read Jira issues and their fields, such as an incident's "Affected services" (decided in task #17)
+    - read:jira-work
 app:
   runtime:
     name: nodejs24.x
