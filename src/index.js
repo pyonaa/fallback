@@ -1,1 +1,14 @@
 export { handler } from './resolvers';
+
+// Task 19 test: gives the Rovo agent a fixed list of made-up downtimes.
+// "payload" holds what the agent sends in, here an optional system name.
+export const listActiveDowntimes = (payload) => {
+  const downtimes = [
+    { system: 'Lab orders', since: '10:42', departments: ['Emergency', 'ICU', 'Laboratory'] },
+    { system: 'Pharmacy', since: '11:05', departments: ['Pharmacy', 'Ward 3B'] },
+  ];
+  // If the agent asked about one system, keep only that one
+  const wanted = payload?.system?.toLowerCase();
+  const result = wanted ? downtimes.filter((d) => d.system.toLowerCase() === wanted) : downtimes;
+  return { label: 'SAMPLE DATA, NOT A REAL DOWNTIME', downtimes: result };
+};
