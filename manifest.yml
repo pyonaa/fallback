@@ -6,9 +6,35 @@ modules:
         function: resolver
       render: native
       title: Fallback
+  rovo:agent:
+    - key: downtime-coach
+      name: Downtime Coach
+      description: Risk check for task 19. Lists active downtimes (sample data).
+      prompt: >
+        You help hospital staff during a system downtime.
+        Answer only from what the list-active-downtimes action returns.
+        Never give clinical instructions. If you don't know, say so.
+      conversationStarters:
+        - Which systems are down right now?
+      actions:
+        - list-active-downtimes
+  action:
+    - key: list-active-downtimes
+      name: List active downtimes
+      function: listActiveDowntimes
+      actionVerb: GET
+      description: Lists the hospital systems that are down right now and the departments affected.
+      inputs:
+        system:
+          title: System name
+          type: string
+          required: false
+          description: Optional. Only show downtimes for this system, for example Lab orders.
   function:
     - key: resolver
       handler: index.handler
+    - key: listActiveDowntimes
+      handler: index.listActiveDowntimes
 resources:
   - key: main
     path: src/frontend/index.jsx
