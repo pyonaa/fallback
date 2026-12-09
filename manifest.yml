@@ -6,6 +6,16 @@ modules:
         function: resolver
       render: native
       title: Fallback
+  # Task 18 test: an Acknowledge button in the customer portal header
+  jiraServiceManagement:portalHeader:
+    - key: portal-ack-test
+      resource: portal-ack
+      resolver:
+        function: resolver
+      render: native
+      # Let portal customers (not just Jira users) see and use it
+      unlicensedAccess:
+        - customer
   rovo:agent:
     - key: downtime-coach
       name: Downtime Coach
@@ -38,10 +48,14 @@ modules:
 resources:
   - key: main
     path: src/frontend/index.jsx
+  - key: portal-ack
+    path: src/frontend/portal-ack.jsx
 permissions:
   scopes:
     # Read Jira issues and their fields, such as an incident's "Affected services" (decided in task #17)
     - read:jira-work
+    # Save app data in Forge's own storage (task 18 test saves each button press)
+    - storage:app
 app:
   runtime:
     name: nodejs24.x
