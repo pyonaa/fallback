@@ -123,3 +123,30 @@ export const saveFinding = (finding) =>
   kvs.set(findingKey(finding.activationId, finding.n), finding);
 export const getFinding = (activationId, n) => kvs.get(findingKey(activationId, n));
 export const listFindings = (activationId) => listValues(findingKey(activationId));
+
+// ----- All records -----
+
+// Tells whether anything at all is saved. A query without "where" looks at every record.
+// Like a list, this can be a moment out of date.
+export const hasAnyRecords = async () => (await kvs.query().getOne()) !== undefined;
+
+// Deletes everything Fallback has saved and returns how many records were deleted.
+// It finds every key first and only then deletes, because deleting
+// while still going through the pages could make it skip some records.
+// If a delete fails, it stops with an error. Running it again deletes what is left.
+export const deleteAllRecords = async () => {
+  const keys = [];
+  let cursor; // marks where the next page starts
+  do {
+    let query = kvs.query().limit(20);
+    if (cursor) query = query.cursor(cursor);
+    const page = await query.getMany();
+    keys.push(...page.results.map((result) => result.key));
+    cursor = page.nextCursor;
+  } while (cursor);
+
+  for (const key of keys) {
+    await kvs.delete(key);
+  }
+  return keys.length;
+};
