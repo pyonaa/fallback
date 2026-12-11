@@ -31,7 +31,7 @@ Forge Key-Value Store (`@forge/kvs`, needs the `storage:app` scope). Each record
 | Record | Key example | Holds |
 | --- | --- | --- |
 | System | `sys:lab-orders` | name, Jira service ID (optional) |
-| Department | `dept:emergency` | name, coordinator and backup coordinator (account ID + display name). Portal-only customers' account IDs start with `qm:`; store them as plain text. |
+| Department | `dept:emergency` | name, coordinator (required) and backup coordinator (optional, null if none), each with account ID, display name and work extension. Portal-only customers' account IDs start with `qm:`; store them as plain text. |
 | Procedure | `proc:emergency:lab-orders` | department, title, steps, version, approved by, approved on |
 | Mapping | `map:lab-orders:emergency` | which procedure that department follows when that system is down |
 | Settings | `settings` | acknowledgement deadline (minutes), back-entry deadline (hours), improvement owner (a licensed Jira user: account ID + display name), Jira project and issue type for improvement tasks, hospital time zone, procedure review period in months (procedureReviewMonths, used by Close the Gaps #53 to flag outdated procedures) |
@@ -144,6 +144,7 @@ A judge's site needs: a JSM project with the Incident issue type, Rovo turned on
 | 5-minute check | Runs late, runs twice, or a failed run isn't retried | Save "escalated at" before notifying; board shows overdue from timestamps | #29 |
 | Issue events | A new incident sometimes arrives as an "updated" event, or without a changelog | Treat an unknown incident in an update as new; check the issue's current status, not only the changelog | #25 |
 | Admin page | Hard to reach: Jira Settings → Apps redirects to Connected apps | A Setup tab on the command board, shown only to Jira admins | #23 (passed: reachable from the sidebar under Jira admin settings → Marketplace apps, no `useAsConfig` needed) |
+| Coordinator picker | UserPicker doesn't list portal-only customers | Admins type the account ID and display name instead | #23 step 3 |
 
 ## 7. Who can do what
 
