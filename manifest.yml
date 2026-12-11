@@ -42,6 +42,8 @@ permissions:
   scopes:
     # Read Jira issues and their fields, such as an incident's "Affected services" (decided in task #17)
     - read:jira-work
+    # Save and read Fallback's own records, such as departments and procedures, in Forge's storage (task #22)
+    - storage:app
 app:
   runtime:
     name: nodejs24.x
