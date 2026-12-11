@@ -84,11 +84,11 @@ export const saveActivation = (activation) => kvs.set(activationKey(activation.i
 export const getActivation = (activationId) => kvs.get(activationKey(activationId));
 export const listActivations = () => listValues(activationKey());
 
-// Saves a new activation only if its ID isn't used yet, so the same incident can't start two.
-// Returns true if it was saved, or false if that activation already exists.
-export const createActivation = async (activation) => {
+// Saves a value only if its key isn't used yet, so nothing saved earlier is overwritten.
+// Returns true if it was saved, or false if the key already exists.
+const saveIfNew = async (key, value) => {
   try {
-    await kvs.set(activationKey(activation.id), activation, { keyPolicy: 'FAIL_IF_EXISTS' });
+    await kvs.set(key, value, { keyPolicy: 'FAIL_IF_EXISTS' });
     return true;
   } catch (error) {
     // Forge gives the error code KEY_CONFLICT when the key already exists.
@@ -98,10 +98,21 @@ export const createActivation = async (activation) => {
   }
 };
 
+// Saves a new activation only if its ID isn't used yet, so the same incident can't start two.
+// Returns true if it was saved, or false if that activation already exists.
+export const createActivation = (activation) => saveIfNew(activationKey(activation.id), activation);
+
 // ----- Acknowledgements: { activationId, departmentId, ... } -----
 
 export const saveAcknowledgement = (acknowledgement) =>
   kvs.set(
+    acknowledgementKey(acknowledgement.activationId, acknowledgement.departmentId),
+    acknowledgement
+  );
+// Saves a new "waiting" acknowledgement, but never replaces one that is already there.
+// Returns true if it was saved, or false if that department already has one.
+export const createAcknowledgement = (acknowledgement) =>
+  saveIfNew(
     acknowledgementKey(acknowledgement.activationId, acknowledgement.departmentId),
     acknowledgement
   );
