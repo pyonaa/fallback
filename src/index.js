@@ -12,3 +12,6 @@ export const listActiveDowntimes = (payload) => {
   const result = wanted ? downtimes.filter((d) => d.system.toLowerCase() === wanted) : downtimes;
   return { label: 'SAMPLE DATA, NOT A REAL DOWNTIME', downtimes: result };
 };
+
+// Starts a downtime when a Jira incident affects a hospital system (task #25)
+export { handleIncident } from './triggers/incident';

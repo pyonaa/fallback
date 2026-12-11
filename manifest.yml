@@ -30,7 +30,17 @@ modules:
           type: string
           required: false
           description: Optional. Only show downtimes for this system, for example Lab orders.
+  # Runs handleIncident when any issue is created or updated (task #25).
+  # The code ignores everything that isn't an incident. Jira can take a few minutes to send these.
+  trigger:
+    - key: incident-detection
+      function: handleIncident
+      events:
+        - avi:jira:created:issue
+        - avi:jira:updated:issue
   function:
+    - key: handleIncident
+      handler: index.handleIncident
     - key: resolver
       handler: index.handler
     - key: listActiveDowntimes
