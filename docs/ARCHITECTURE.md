@@ -69,7 +69,7 @@ Each department's acknowledgement deadline counts from the activation's "started
 - From the portal header (coordinator's phone), the command board (incident team, for a department that phoned in), or Downtime Coach.
 - Before writing, read the acknowledgement key with `get` (a direct read is always up to date; a query may not be). Only the first acknowledgement counts: the first write wins, and a later one doesn't overwrite it.
 - Save who, when and how.
-- Known limit: two acknowledgements in the same instant can both pass the check. Either is valid for that department. #22 checks whether Forge storage supports writing only if the key doesn't exist.
+- Known limit: two acknowledgements in the same instant can both pass the check. Either is valid for that department. Forge storage can write only if the key doesn't exist (`keyPolicy: 'FAIL_IF_EXISTS'`, checked in #22 and used to create activations), but that doesn't help here, because the acknowledgement record already exists as "waiting".
 
 **Escalate (every 5 minutes)**
 1. Start any scheduled activations whose start time has passed.
