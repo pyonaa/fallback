@@ -9,7 +9,7 @@ Status marks: ✅ checked in Forge docs (Dec 3, 2026) or confirmed by a risk che
 | Part of Fallback | Forge module | Notes | Status |
 | --- | --- | --- | --- |
 | Command board, drills, reports, printable pack | `jira:globalPage` | Adds Fallback to the Apps menu in Jira. Only one per app. Supports unlicensed and anonymous users through `unlicensedAccess`, but not JSM customers, so the portal header is still needed for portal-only coordinators. | ✅ |
-| Setup screens | `jira:adminPage` | Adds a page under Jira admin settings. Reports say the admin Apps sidebar now redirects elsewhere, so the page may only be reachable from the app's Configure button (`useAsConfig: true`). Check in #23. | ✅ / ⚠️ |
+| Setup screens | `jira:adminPage` | Adds a page under Jira admin settings, reached from the sidebar under Jira admin settings → Marketplace apps (tested in #23 step 1). | ✅ |
 | Incident panel | `jira:issuePanel` | Shows on the incident issue (new issue view only). `displayConditions` with `issueType` can limit it to incidents, but issue type names may change with the user's language (⚠️ not stated in the Forge docs), so the code should also check. | ✅ / ⚠️ |
 | Portal banner and phone acknowledgements | `jiraServiceManagement:portalHeader` | Tested in #18 with `unlicensedAccess: [customer]`: a portal-only customer saw the header on a phone and acknowledged, with no consent pop-up. `unlicensed` wasn't needed. The resolver gets `accountType` ("customer" or "licensed") and the portal page (`extension.page`, e.g. `help_center`). | ✅ |
 | Detect incidents and their resolution | `trigger` on `avi:jira:created:issue` and `avi:jira:updated:issue` | Needs `read:jira-work`. The updated event includes a changelog. | ✅ |
@@ -21,7 +21,8 @@ Status marks: ✅ checked in Forge docs (Dec 3, 2026) or confirmed by a risk che
 
 Forge Key-Value Store (`@forge/kvs`, needs the `storage:app` scope). Each record type has its own key prefix, so "list all departments" is a `beginsWith("dept:")` query. Key parts are separated by `:`, not `-`, because IDs like incident keys contain `-`. Always end a prefix with `:`: `ack:INC-12:` matches only INC-12, while `ack:INC-12` would also match INC-120. Keys may use letters, numbers and `: . _ - #`. Each value can be up to 240 KiB.
 
-- IDs must never contain `:`. Setup creates department and system IDs from names: lowercase the name, turn spaces into `-`, then keep only letters, numbers and `-`. If that ID already exists, add `-2`, `-3` and so on (e.g. "Ward 3B" becomes `ward-3b`).
+- IDs must never contain `:`. Setup creates department and system IDs from names: lowercase the name, turn spaces into `-`, then keep only letters, numbers and `-`. Accents are removed first ("Café" becomes `cafe`). Runs of `-` become one `-`, and a `-` at the start or end is removed ("Lab  orders" becomes `lab-orders`, " -Lab- " becomes `lab`). If that ID already exists, add `-2`, `-3` and so on (e.g. "Ward 3B" becomes `ward-3b`).
+  Known limit: two admins saving the same name at the same moment could both get the same ID.
 - Planned and drill activations use `plan-<n>` and `drill-<n>` as their ID (e.g. `act:drill-3`), so they can never clash with an incident key.
 - Account IDs never go in keys: portal-only customer IDs contain `:`.
 
@@ -142,7 +143,7 @@ A judge's site needs: a JSM project with the Incident issue type, Rovo turned on
 | Printable pack | Print support in UI Kit is unclear | A plain print-friendly page and the browser's print | #33 |
 | 5-minute check | Runs late, runs twice, or a failed run isn't retried | Save "escalated at" before notifying; board shows overdue from timestamps | #29 |
 | Issue events | A new incident sometimes arrives as an "updated" event, or without a changelog | Treat an unknown incident in an update as new; check the issue's current status, not only the changelog | #25 |
-| Admin page | Hard to reach: Jira Settings → Apps redirects to Connected apps | A Setup tab on the command board, shown only to Jira admins | #23 |
+| Admin page | Hard to reach: Jira Settings → Apps redirects to Connected apps | A Setup tab on the command board, shown only to Jira admins | #23 (passed: reachable from the sidebar under Jira admin settings → Marketplace apps, no `useAsConfig` needed) |
 
 ## 7. Who can do what
 
