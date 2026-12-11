@@ -32,7 +32,7 @@ Forge Key-Value Store (`@forge/kvs`, needs the `storage:app` scope). Each record
 | --- | --- | --- |
 | System | `sys:lab-orders` | name, Jira service ID (optional) |
 | Department | `dept:emergency` | name, coordinator (required) and backup coordinator (optional, null if none), each with account ID, display name and work extension. Portal-only customers' account IDs start with `qm:`; store them as plain text. |
-| Procedure | `proc:emergency:lab-orders` | department, title, steps, version, approved by, approved on |
+| Procedure | `proc:emergency:lab-orders` | department, system, title, steps, version, approved by, approved on, label ("SAMPLE, NOT CLINICAL GUIDANCE" or empty) |
 | Mapping | `map:lab-orders:emergency` | which procedure that department follows when that system is down |
 | Settings | `settings` | acknowledgement deadline (minutes), back-entry deadline (hours), improvement owner (a licensed Jira user: account ID + display name), Jira project and issue type for improvement tasks, hospital time zone, procedure review period in months (procedureReviewMonths, used by Close the Gaps #53 to flag outdated procedures) |
 | Phone tree | `phonetree` | name, role, work extension, order |

@@ -14,6 +14,7 @@ import ForgeReconciler, {
 import { invoke } from '@forge/bridge';
 import { SystemsScreen } from './systems';
 import { DepartmentsScreen } from './departments';
+import { ProceduresScreen } from './procedures';
 
 const App = () => {
   const [isAdmin, setIsAdmin] = useState(null); // null means "still checking"
@@ -40,12 +41,16 @@ const App = () => {
           <TabList>
             <Tab>Systems</Tab>
             <Tab>Departments</Tab>
+            <Tab>Procedures</Tab>
           </TabList>
           <TabPanel>
             <SystemsScreen />
           </TabPanel>
           <TabPanel>
             <DepartmentsScreen />
+          </TabPanel>
+          <TabPanel>
+            <ProceduresScreen />
           </TabPanel>
         </Tabs>
       )}
