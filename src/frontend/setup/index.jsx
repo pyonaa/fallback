@@ -22,6 +22,7 @@ import { PhoneTreeScreen } from './phonetree';
 const App = () => {
   const [isAdmin, setIsAdmin] = useState(null); // null means "still checking"
   const [error, setError] = useState(null);
+  const [openTab, setOpenTab] = useState(0); // the number of the open tab, starting at 0
 
   useEffect(() => {
     // "invoke" calls the backend function with that name, in src/resolvers/setup.js
@@ -40,7 +41,7 @@ const App = () => {
       )}
       {!error && isAdmin === null && <Text>Checking your permissions...</Text>}
       {isAdmin === true && (
-        <Tabs id="setup-tabs">
+        <Tabs id="setup-tabs" selected={openTab} onChange={setOpenTab}>
           <TabList>
             <Tab>Systems</Tab>
             <Tab>Departments</Tab>
@@ -49,24 +50,14 @@ const App = () => {
             <Tab>Settings</Tab>
             <Tab>Phone tree</Tab>
           </TabList>
-          <TabPanel>
-            <SystemsScreen />
-          </TabPanel>
-          <TabPanel>
-            <DepartmentsScreen />
-          </TabPanel>
-          <TabPanel>
-            <ProceduresScreen />
-          </TabPanel>
-          <TabPanel>
-            <MappingScreen />
-          </TabPanel>
-          <TabPanel>
-            <SettingsScreen />
-          </TabPanel>
-          <TabPanel>
-            <PhoneTreeScreen />
-          </TabPanel>
+          {/* Only the open tab's screen is shown. Each time a tab is opened its screen
+              starts fresh and loads its data again, so changes made on other tabs show up. */}
+          <TabPanel>{openTab === 0 && <SystemsScreen />}</TabPanel>
+          <TabPanel>{openTab === 1 && <DepartmentsScreen />}</TabPanel>
+          <TabPanel>{openTab === 2 && <ProceduresScreen />}</TabPanel>
+          <TabPanel>{openTab === 3 && <MappingScreen />}</TabPanel>
+          <TabPanel>{openTab === 4 && <SettingsScreen />}</TabPanel>
+          <TabPanel>{openTab === 5 && <PhoneTreeScreen />}</TabPanel>
         </Tabs>
       )}
       {isAdmin === false && (

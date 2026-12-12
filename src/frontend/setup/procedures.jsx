@@ -211,6 +211,7 @@ export const ProceduresScreen = () => {
         <DatePicker
           id="procedure-approved-on"
           value={form.approvedOn}
+          placeholder="Select a date"
           onChange={(value) => update({ approvedOn: value ?? '' })}
         />
 
