@@ -6,6 +6,16 @@ modules:
         function: resolver
       render: native
       title: Fallback
+  # Task 18 test: an Acknowledge button in the customer portal header
+  jiraServiceManagement:portalHeader:
+    - key: portal-ack-test
+      resource: portal-ack
+      resolver:
+        function: resolver
+      render: native
+      # Let portal customers (not just Jira users) see and use it
+      unlicensedAccess:
+        - customer
   # Setup screens for Jira admins (task #23), shown under Jira admin settings → Apps
   jira:adminPage:
     - key: fallback-setup
@@ -59,6 +69,8 @@ modules:
 resources:
   - key: main
     path: src/frontend/index.jsx
+  - key: portal-ack
+    path: src/frontend/portal-ack.jsx
   - key: setup
     path: src/frontend/setup/index.jsx
 permissions:
