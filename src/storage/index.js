@@ -1,0 +1,163 @@
+// Saves and reads all of Fallback's records in Forge's Key-Value Store:
+// each record is a value saved under a unique name, called its key.
+// Backend only: screens can't use this file directly.
+// The keys and records are described in docs/ARCHITECTURE.md, section 2.
+
+import { kvs, WhereConditions } from '@forge/kvs';
+
+// ----- Keys -----
+// Every key is built here, so the format lives in one place.
+// Leaving out the last ID gives the start of a key, which the list functions use:
+// procedureKey('icu', 'pharmacy') is "proc:icu:pharmacy", and procedureKey('icu') is "proc:icu".
+
+const joinKey = (...parts) => parts.join(':');
+
+const systemKey = (...ids) => joinKey('sys', ...ids); // sys:<systemId>
+const departmentKey = (...ids) => joinKey('dept', ...ids); // dept:<departmentId>
+const procedureKey = (...ids) => joinKey('proc', ...ids); // proc:<departmentId>:<systemId>
+const mappingKey = (...ids) => joinKey('map', ...ids); // map:<systemId>:<departmentId>
+const settingsKey = () => 'settings';
+const phoneTreeKey = () => 'phonetree';
+const activationKey = (...ids) => joinKey('act', ...ids); // act:<activationId>
+const acknowledgementKey = (...ids) => joinKey('ack', ...ids); // ack:<activationId>:<departmentId>
+const recoveryTaskKey = (...ids) => joinKey('rec', ...ids); // rec:<activationId>:<departmentId>
+const findingKey = (...ids) => joinKey('find', ...ids); // find:<activationId>:<n>
+
+// Returns every saved value whose key starts with keyStart, as a plain array.
+// The ":" added at the end makes "ack:INC-12:" match only INC-12, not INC-120.
+// A list can be a moment out of date. A get is always current.
+const listValues = async (keyStart) => {
+  const values = [];
+  let cursor; // marks where the next page starts
+  do {
+    // 20 per page, because the Forge docs disagree on the maximum (20 or 100)
+    let query = kvs.query().where('key', WhereConditions.beginsWith(`${keyStart}:`)).limit(20);
+    if (cursor) query = query.cursor(cursor);
+    const page = await query.getMany();
+    values.push(...page.results.map((result) => result.value));
+    cursor = page.nextCursor;
+  } while (cursor);
+  return values;
+};
+
+// ----- Systems: { id, ... } -----
+
+export const saveSystem = (system) => kvs.set(systemKey(system.id), system);
+export const getSystem = (systemId) => kvs.get(systemKey(systemId));
+export const listSystems = () => listValues(systemKey());
+
+// ----- Departments: { id, ... } -----
+
+export const saveDepartment = (department) => kvs.set(departmentKey(department.id), department);
+export const getDepartment = (departmentId) => kvs.get(departmentKey(departmentId));
+export const listDepartments = () => listValues(departmentKey());
+
+// ----- Procedures: { departmentId, systemId, ... } -----
+
+export const saveProcedure = (procedure) =>
+  kvs.set(procedureKey(procedure.departmentId, procedure.systemId), procedure);
+export const getProcedure = (departmentId, systemId) => kvs.get(procedureKey(departmentId, systemId));
+// Lists one department's procedures, or all of them if no department is given
+export const listProcedures = (departmentId) =>
+  listValues(departmentId ? procedureKey(departmentId) : procedureKey());
+
+// ----- Mappings: { systemId, departmentId, ... } -----
+
+export const saveMapping = (mapping) =>
+  kvs.set(mappingKey(mapping.systemId, mapping.departmentId), mapping);
+export const getMapping = (systemId, departmentId) => kvs.get(mappingKey(systemId, departmentId));
+// Lists one system's mappings, or all of them if no system is given
+export const listMappings = (systemId) =>
+  listValues(systemId ? mappingKey(systemId) : mappingKey());
+
+// ----- Settings and phone tree: one record each -----
+
+export const saveSettings = (settings) => kvs.set(settingsKey(), settings);
+export const getSettings = () => kvs.get(settingsKey());
+
+export const savePhoneTree = (phoneTree) => kvs.set(phoneTreeKey(), phoneTree);
+export const getPhoneTree = () => kvs.get(phoneTreeKey());
+
+// ----- Activations: { id, ... } -----
+
+export const saveActivation = (activation) => kvs.set(activationKey(activation.id), activation);
+export const getActivation = (activationId) => kvs.get(activationKey(activationId));
+export const listActivations = () => listValues(activationKey());
+
+// Saves a value only if its key isn't used yet, so nothing saved earlier is overwritten.
+// Returns true if it was saved, or false if the key already exists.
+const saveIfNew = async (key, value) => {
+  try {
+    await kvs.set(key, value, { keyPolicy: 'FAIL_IF_EXISTS' });
+    return true;
+  } catch (error) {
+    // Forge gives the error code KEY_CONFLICT when the key already exists.
+    // Checked on a real site on 2026-12-11 (task #22).
+    if (error.code === 'KEY_CONFLICT') return false;
+    throw error; // any other problem is a real failure, so don't hide it
+  }
+};
+
+// Saves a new activation only if its ID isn't used yet, so the same incident can't start two.
+// Returns true if it was saved, or false if that activation already exists.
+export const createActivation = (activation) => saveIfNew(activationKey(activation.id), activation);
+
+// ----- Acknowledgements: { activationId, departmentId, ... } -----
+
+export const saveAcknowledgement = (acknowledgement) =>
+  kvs.set(
+    acknowledgementKey(acknowledgement.activationId, acknowledgement.departmentId),
+    acknowledgement
+  );
+// Saves a new "waiting" acknowledgement, but never replaces one that is already there.
+// Returns true if it was saved, or false if that department already has one.
+export const createAcknowledgement = (acknowledgement) =>
+  saveIfNew(
+    acknowledgementKey(acknowledgement.activationId, acknowledgement.departmentId),
+    acknowledgement
+  );
+export const getAcknowledgement = (activationId, departmentId) =>
+  kvs.get(acknowledgementKey(activationId, departmentId));
+export const listAcknowledgements = (activationId) => listValues(acknowledgementKey(activationId));
+
+// ----- Recovery tasks: { activationId, departmentId, ... } -----
+
+export const saveRecoveryTask = (recoveryTask) =>
+  kvs.set(recoveryTaskKey(recoveryTask.activationId, recoveryTask.departmentId), recoveryTask);
+export const getRecoveryTask = (activationId, departmentId) =>
+  kvs.get(recoveryTaskKey(activationId, departmentId));
+export const listRecoveryTasks = (activationId) => listValues(recoveryTaskKey(activationId));
+
+// ----- Findings: { activationId, n, ... }, where n is the finding's number (1, 2, 3...) -----
+
+export const saveFinding = (finding) =>
+  kvs.set(findingKey(finding.activationId, finding.n), finding);
+export const getFinding = (activationId, n) => kvs.get(findingKey(activationId, n));
+export const listFindings = (activationId) => listValues(findingKey(activationId));
+
+// ----- All records -----
+
+// Tells whether anything at all is saved. A query without "where" looks at every record.
+// Like a list, this can be a moment out of date.
+export const hasAnyRecords = async () => (await kvs.query().getOne()) !== undefined;
+
+// Deletes everything Fallback has saved and returns how many records were deleted.
+// It finds every key first and only then deletes, because deleting
+// while still going through the pages could make it skip some records.
+// If a delete fails, it stops with an error. Running it again deletes what is left.
+export const deleteAllRecords = async () => {
+  const keys = [];
+  let cursor; // marks where the next page starts
+  do {
+    let query = kvs.query().limit(20);
+    if (cursor) query = query.cursor(cursor);
+    const page = await query.getMany();
+    keys.push(...page.results.map((result) => result.key));
+    cursor = page.nextCursor;
+  } while (cursor);
+
+  for (const key of keys) {
+    await kvs.delete(key);
+  }
+  return keys.length;
+};

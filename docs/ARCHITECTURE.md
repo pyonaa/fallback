@@ -2,46 +2,48 @@
 
 How Fallback is built on Forge. What it does and why is in [PRD.md](PRD.md).
 
-Status marks: ✅ checked in Forge docs (Dec 3, 2026) · ⚠️ not yet checked or depends on a risk check (#17 to #20)
+Status marks: ✅ checked in Forge docs (Dec 3, 2026) or confirmed by a risk check (#17 to #20) · ⚠️ not yet checked
 
 ## 1. Forge modules
 
 | Part of Fallback | Forge module | Notes | Status |
 | --- | --- | --- | --- |
 | Command board, drills, reports, printable pack | `jira:globalPage` | Adds Fallback to the Apps menu in Jira. Only one per app. Supports unlicensed and anonymous users through `unlicensedAccess`, but not JSM customers, so the portal header is still needed for portal-only coordinators. | ✅ |
-| Setup screens | `jira:adminPage` | Adds a page under Jira admin settings. Reports say the admin Apps sidebar now redirects elsewhere, so the page may only be reachable from the app's Configure button (`useAsConfig: true`). Check in #23. | ✅ / ⚠️ |
+| Setup screens | `jira:adminPage` | Adds a page under Jira admin settings, reached from the sidebar under Jira admin settings → Marketplace apps (tested in #23 step 1). | ✅ |
 | Incident panel | `jira:issuePanel` | Shows on the incident issue (new issue view only). `displayConditions` with `issueType` can limit it to incidents, but issue type names may change with the user's language (⚠️ not stated in the Forge docs), so the code should also check. | ✅ / ⚠️ |
-| Portal banner and phone acknowledgements | `jiraServiceManagement:portalHeader` | Opt in to non-Jira users with `unlicensedAccess` (a list of `customer`, `unlicensed`, `anonymous`). We need `customer` and `unlicensed`. Tested in #18. | ✅ / ⚠️ |
+| Portal banner and phone acknowledgements | `jiraServiceManagement:portalHeader` | Tested in #18 with `unlicensedAccess: [customer]`: a portal-only customer saw the header on a phone and acknowledged, with no consent pop-up. `unlicensed` wasn't needed. The resolver gets `accountType` ("customer" or "licensed") and the portal page (`extension.page`, e.g. `help_center`). | ✅ |
 | Detect incidents and their resolution | `trigger` on `avi:jira:created:issue` and `avi:jira:updated:issue` | Needs `read:jira-work`. The updated event includes a changelog. | ✅ |
 | Escalation and planned-downtime start | `scheduledTrigger`, interval `fiveMinute` | An app may have only **one** `fiveMinute` trigger, so one function does both jobs. That function is shared by #29 (escalation, Jace) and #30 (planned downtime, Fio). If it throws an error, that run is not retried. | ✅ |
-| Downtime Coach | `rovo:agent` with `action` modules | Actions: get a department's procedure, acknowledge, log back-entry progress, list what's outstanding. Works in Rovo chat in Jira and in Jira Automation rules. Automation won't run create or update actions, so there it can only answer questions and list what's outstanding. | ✅ / ⚠️ (#19) |
+| Downtime Coach | `rovo:agent` with `action` modules | Actions: get a department's procedure, acknowledge, log back-entry progress, list what's outstanding. Works in Rovo chat in Jira and in Jira Automation rules. Automation won't run create or update actions, so there it can only answer questions and list what's outstanding. #19: the agent showed in Rovo chat and ran its action. It didn't say the data was a sample, even though the action returned that label, so the real prompt (#38) must tell it to always say so. | ✅ |
 | Close the Gaps | No module. Resolver calls the Jira REST API to create an "After-action review" task and one linked task per finding | Fallback is Jira-only: apps that need both Jira and Confluence are limited to one site, so judges couldn't install them. | ⚠️ |
 
 ## 2. Stored data
 
 Forge Key-Value Store (`@forge/kvs`, needs the `storage:app` scope). Each record type has its own key prefix, so "list all departments" is a `beginsWith("dept:")` query. Key parts are separated by `:`, not `-`, because IDs like incident keys contain `-`. Always end a prefix with `:`: `ack:INC-12:` matches only INC-12, while `ack:INC-12` would also match INC-120. Keys may use letters, numbers and `: . _ - #`. Each value can be up to 240 KiB.
 
-- IDs must never contain `:`. Setup creates department and system IDs from names: lowercase the name, turn spaces into `-`, then keep only letters, numbers and `-`. If that ID already exists, add `-2`, `-3` and so on (e.g. "Ward 3B" becomes `ward-3b`).
+- IDs must never contain `:`. Setup creates department and system IDs from names: lowercase the name, turn spaces into `-`, then keep only letters, numbers and `-`. Accents are removed first ("Café" becomes `cafe`). Runs of `-` become one `-`, and a `-` at the start or end is removed ("Lab  orders" becomes `lab-orders`, " -Lab- " becomes `lab`). If that ID already exists, add `-2`, `-3` and so on (e.g. "Ward 3B" becomes `ward-3b`).
+  Known limit: two admins saving the same name at the same moment could both get the same ID.
 - Planned and drill activations use `plan-<n>` and `drill-<n>` as their ID (e.g. `act:drill-3`), so they can never clash with an incident key.
+- Account IDs never go in keys: portal-only customer IDs contain `:`.
 
 **No patient data. Fallback stores only staff names and account IDs, work extensions, timestamps, counts, and hospital setup.** The phone tree holds work extensions or department desk phones only, never personal numbers. Free-text fields (such as procedure steps and a finding's short text) show the hint "No patient details".
 
 | Record | Key example | Holds |
 | --- | --- | --- |
-| System | `sys:lab-orders` | name |
-| Department | `dept:emergency` | name, coordinator and backup coordinator (account ID + display name) |
-| Procedure | `proc:emergency:lab-orders` | department, title, steps, version, approved by, approved on |
+| System | `sys:lab-orders` | name, Jira service ID (optional) |
+| Department | `dept:emergency` | name, coordinator (required) and backup coordinator (optional, null if none), each with account ID, display name and work extension. Portal-only customers' account IDs start with `qm:`; store them as plain text. |
+| Procedure | `proc:emergency:lab-orders` | department, system, title, steps, version, approved by, approved on, label ("SAMPLE, NOT CLINICAL GUIDANCE" or empty) |
 | Mapping | `map:lab-orders:emergency` | which procedure that department follows when that system is down |
-| Settings | `settings` | acknowledgement deadline (minutes), back-entry deadline (hours), improvement owner (a licensed Jira user: account ID + display name), Jira project and issue type for improvement tasks, hospital time zone, procedure review period in months (procedureReviewMonths, used by Close the Gaps #53 to flag outdated procedures) |
+| Settings | `settings` | ackDeadlineMinutes (acknowledgement deadline in minutes), backEntryDeadlineHours (back-entry deadline in hours), procedureReviewMonths (procedure review period in months, used by Close the Gaps #53 to flag outdated procedures), timeZone (hospital time zone, e.g. `Asia/Manila`), improvementOwner (a licensed Jira user: `{ accountId, name }`, or null if not chosen yet), improvementProjectId and improvementIssueTypeId (Jira project and issue type IDs for improvement tasks, empty if not chosen yet) |
 | Phone tree | `phonetree` | name, role, work extension, order |
-| Activation | `act:<incidentKey>` (unplanned, e.g. `act:INC-12`), `act:plan-<n>` (planned), `act:drill-<n>` (drill) | type (unplanned, planned, drill), system, incident key (none for drills), scheduled start, scheduled end (planned only: its end time starts recovery), started at, ended at, status (scheduled, active, recovering, closed) |
+| Activation | `act:<incidentKey>` (unplanned, e.g. `act:INC-12`), `act:plan-<n>` (planned), `act:drill-<n>` (drill) | type (unplanned, planned, drill), systemIds (a list, because one incident can affect several systems), incident key (none for drills), scheduled start, scheduled end (planned only: its end time starts recovery), started at, ended at, status (scheduled, active, recovering, closed) |
 | Acknowledgement | `ack:<activationId>:<deptId>` (e.g. `ack:INC-12:emergency`) | status (waiting, acknowledged, overdue, stood down; stood-down departments are left out of escalation and recovery), acknowledged at, by whom (name), how (portal, board, agent, in advance), escalated at |
 | Recovery task | `rec:<activationId>:<deptId>` (e.g. `rec:INC-12:emergency`) | forms total, forms entered, deadline, done at |
 | Finding | `find:<activationId>:<n>` (e.g. `find:INC-12:1`) | type, department, short text, Jira task key once created |
 
 Reports are worked out from activations, acknowledgements and recovery tasks. They aren't stored separately unless that turns out to be too slow.
 
-Storage design is Jace's call in #22. This is a starting proposal.
+The storage helpers are in src/storage/index.js (#22). Jace confirms they match this section.
 
 ## 3. Main flows
 
@@ -49,10 +51,12 @@ Every flow must work on data entered by hand, not only on the demo loader's data
 
 Each department's acknowledgement deadline counts from the activation's "started at" time.
 
+A department mapped to more than one affected system gets one acknowledgement per activation, but sees each matching procedure.
+
 **Activate (unplanned)**
 1. An incident is created in Jira Service Management. The trigger runs.
 2. Ignore anything that isn't an incident.
-3. Find the affected system: from the incident's affected services (Incident API), or from Fallback's own system picker (#17 decides).
+3. Find the affected system: read the incident's "Affected services" field through the normal Jira issue API (decided in #17; the beta Incident API failed both as the user and as the app). The field's ID differs per site (e.g. `customfield_10039`), so the code finds it by its type. Jira returns a service ID, not a name. Each system has an optional Jira service ID set in setup. Detection matches the incident's Affected services against it. If nothing matches, the incident panel (#26) lets the team pick the system and offers "remember this service for <system>", which saves that system's `jiraServiceId`. Admins aren't expected to find the service ID themselves. Jace confirms in #25. ⚠️
 4. Create an activation, and one acknowledgement record per mapped department, set to "waiting". The activation key uses the incident key, so duplicate events don't create two activations.
 5. The portal banner and command board pick it up on their next refresh.
 
@@ -69,7 +73,7 @@ Each department's acknowledgement deadline counts from the activation's "started
 - From the portal header (coordinator's phone), the command board (incident team, for a department that phoned in), or Downtime Coach.
 - Before writing, read the acknowledgement key with `get` (a direct read is always up to date; a query may not be). Only the first acknowledgement counts: the first write wins, and a later one doesn't overwrite it.
 - Save who, when and how.
-- Known limit: two acknowledgements in the same instant can both pass the check. Either is valid for that department. #22 checks whether Forge storage supports writing only if the key doesn't exist.
+- Known limit: two acknowledgements in the same instant can both pass the check. Either is valid for that department. Forge storage can write only if the key doesn't exist (`keyPolicy: 'FAIL_IF_EXISTS'`, checked in #22 and used to create activations), but that doesn't help here, because the acknowledgement record already exists as "waiting".
 
 **Escalate (every 5 minutes)**
 1. Start any scheduled activations whose start time has passed.
@@ -107,10 +111,9 @@ Each department's acknowledgement deadline counts from the activation's "started
 | Scope | Why | Status |
 | --- | --- | --- |
 | `storage:app` | Key-Value Store | ✅ |
-| `read:jira-work` | Issue events, reading incidents | ✅ |
+| `read:jira-work` | Issue events, reading incidents, including the incident's Affected services field (#17) | ✅ |
 | `write:jira-work` | Comments for escalation, Close the Gaps tasks | ⚠️ |
 | `read:jira-user` | Showing coordinator names | ⚠️ |
-| `read:incident:jira-service-management` | Reading an incident's affected services (beta) | ⚠️ (#17) |
 
 Rule: as few scopes as possible. Adding a scope means redeploying and then `forge install --upgrade`. `forge lint` reports missing scopes.
 
@@ -124,6 +127,10 @@ Rule: as few scopes as possible. Adding a scope means redeploying and then `forg
 
 Each environment and each site has its own stored data. Tunnel only works in development environments. `forge logs` doesn't work in production, so debug on staging.
 
+Adding a scope like `storage:app` makes Forge treat the deploy as a major version. In #18 this needed `forge deploy --approve MAJOR_VERSION_RULE`, then `forge install --upgrade`. ⚠️ (from #18, not checked in docs)
+
+Deploying to production needs the right contributor role (#20).
+
 Distribution: set to Sharing. Needed for portal customers and for the judges' installation link.
 
 A judge's site needs: a JSM project with the Incident issue type, Rovo turned on, and one portal customer account.
@@ -132,13 +139,14 @@ A judge's site needs: a JSM project with the Incident issue type, Rovo turned on
 
 | Risk | What could go wrong | Fallback | Checked in |
 | --- | --- | --- | --- |
-| Incident API (beta) | Affected services can't be read | Fallback's own "affected system" picker on the incident | #17 |
-| Portal acknowledgements | Portal-only customers can't see or use the header | Coordinators acknowledge as Jira users from the board or incident panel | #18 |
-| Rovo agent actions | The agent can't run its actions on the demo site | Keep the agent to answering from procedures; actions get done on the board | #19 |
+| Affected services field | Field ID differs per site; Jira gives a service ID, not a name | Find the field by its type; match against each system's Jira service ID; if nothing matches, the team picks the system on the incident panel (#26) | #17, #25 |
+| Portal acknowledgements | Portal-only customers can't see or use the header | Coordinators acknowledge as Jira users from the board or incident panel | #18 (passed) |
+| Rovo agent actions | The agent can't run its actions on the demo site | Keep the agent to answering from procedures; actions get done on the board | #19 (passed) |
 | Printable pack | Print support in UI Kit is unclear | A plain print-friendly page and the browser's print | #33 |
 | 5-minute check | Runs late, runs twice, or a failed run isn't retried | Save "escalated at" before notifying; board shows overdue from timestamps | #29 |
 | Issue events | A new incident sometimes arrives as an "updated" event, or without a changelog | Treat an unknown incident in an update as new; check the issue's current status, not only the changelog | #25 |
-| Admin page | Hard to reach: Jira Settings → Apps redirects to Connected apps | A Setup tab on the command board, shown only to Jira admins | #23 |
+| Admin page | Hard to reach: Jira Settings → Apps redirects to Connected apps | A Setup tab on the command board, shown only to Jira admins | #23 (passed: reachable from the sidebar under Jira admin settings → Marketplace apps, no `useAsConfig` needed) |
+| Coordinator picker | UserPicker doesn't list portal-only customers | Admins type the account ID and display name instead | #23 step 3 |
 
 ## 7. Who can do what
 

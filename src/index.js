@@ -1,4 +1,5 @@
 export { handler } from './resolvers';
+export { handler as setupHandler } from './resolvers/setup';
 
 // Task 19 test: gives the Rovo agent a fixed list of made-up downtimes.
 // "payload" holds what the agent sends in, here an optional system name.
@@ -12,3 +13,6 @@ export const listActiveDowntimes = (payload) => {
   const result = wanted ? downtimes.filter((d) => d.system.toLowerCase() === wanted) : downtimes;
   return { label: 'SAMPLE DATA, NOT A REAL DOWNTIME', downtimes: result };
 };
+
+// Starts a downtime when a Jira incident affects a hospital system (task #25)
+export { handleIncident } from './triggers/incident';

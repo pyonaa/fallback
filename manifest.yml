@@ -16,6 +16,14 @@ modules:
       # Let portal customers (not just Jira users) see and use it
       unlicensedAccess:
         - customer
+  # Setup screens for Jira admins (task #23), shown under Jira admin settings → Apps
+  jira:adminPage:
+    - key: fallback-setup
+      resource: setup
+      resolver:
+        function: setup-resolver
+      render: native
+      title: Fallback setup
   rovo:agent:
     - key: downtime-coach
       name: Downtime Coach
@@ -40,21 +48,36 @@ modules:
           type: string
           required: false
           description: Optional. Only show downtimes for this system, for example Lab orders.
+  # Runs handleIncident when any issue is created or updated (task #25).
+  # The code ignores everything that isn't an incident. Jira can take a few minutes to send these.
+  trigger:
+    - key: incident-detection
+      function: handleIncident
+      events:
+        - avi:jira:created:issue
+        - avi:jira:updated:issue
   function:
+    - key: handleIncident
+      handler: index.handleIncident
     - key: resolver
       handler: index.handler
     - key: listActiveDowntimes
       handler: index.listActiveDowntimes
+    # Backend for the setup screens only, so other pages can't call setup actions
+    - key: setup-resolver
+      handler: index.setupHandler
 resources:
   - key: main
     path: src/frontend/index.jsx
   - key: portal-ack
     path: src/frontend/portal-ack.jsx
+  - key: setup
+    path: src/frontend/setup/index.jsx
 permissions:
   scopes:
     # Read Jira issues and their fields, such as an incident's "Affected services" (decided in task #17)
     - read:jira-work
-    # Save app data in Forge's own storage (task 18 test saves each button press)
+    # Save and read Fallback's own records, such as departments and procedures, in Forge's storage (task #22)
     - storage:app
 app:
   runtime:
