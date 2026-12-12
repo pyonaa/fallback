@@ -16,6 +16,7 @@ import { SystemsScreen } from './systems';
 import { DepartmentsScreen } from './departments';
 import { ProceduresScreen } from './procedures';
 import { MappingScreen } from './mapping';
+import { SettingsScreen } from './settings';
 
 const App = () => {
   const [isAdmin, setIsAdmin] = useState(null); // null means "still checking"
@@ -44,6 +45,7 @@ const App = () => {
             <Tab>Departments</Tab>
             <Tab>Procedures</Tab>
             <Tab>Mapping</Tab>
+            <Tab>Settings</Tab>
           </TabList>
           <TabPanel>
             <SystemsScreen />
@@ -56,6 +58,9 @@ const App = () => {
           </TabPanel>
           <TabPanel>
             <MappingScreen />
+          </TabPanel>
+          <TabPanel>
+            <SettingsScreen />
           </TabPanel>
         </Tabs>
       )}
