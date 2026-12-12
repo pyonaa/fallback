@@ -15,6 +15,7 @@ import { invoke } from '@forge/bridge';
 import { SystemsScreen } from './systems';
 import { DepartmentsScreen } from './departments';
 import { ProceduresScreen } from './procedures';
+import { MappingScreen } from './mapping';
 
 const App = () => {
   const [isAdmin, setIsAdmin] = useState(null); // null means "still checking"
@@ -42,6 +43,7 @@ const App = () => {
             <Tab>Systems</Tab>
             <Tab>Departments</Tab>
             <Tab>Procedures</Tab>
+            <Tab>Mapping</Tab>
           </TabList>
           <TabPanel>
             <SystemsScreen />
@@ -51,6 +53,9 @@ const App = () => {
           </TabPanel>
           <TabPanel>
             <ProceduresScreen />
+          </TabPanel>
+          <TabPanel>
+            <MappingScreen />
           </TabPanel>
         </Tabs>
       )}

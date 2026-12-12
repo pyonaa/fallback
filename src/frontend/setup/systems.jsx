@@ -6,6 +6,7 @@ import {
   DynamicTable,
   ErrorMessage,
   Heading,
+  HelperMessage,
   Inline,
   Label,
   Stack,
@@ -107,12 +108,15 @@ export const SystemsScreen = () => {
           value={form.name}
           onChange={(event) => setForm({ ...form, name: event.target.value })}
         />
-        <Label labelFor="system-service">Jira service ID (optional)</Label>
+        <Label labelFor="system-service">Jira service ID</Label>
         <Textfield
           id="system-service"
           value={form.jiraServiceId}
           onChange={(event) => setForm({ ...form, jiraServiceId: event.target.value })}
         />
+        <HelperMessage>
+          Optional. Leave empty; Fallback asks on the first incident and remembers it.
+        </HelperMessage>
         {error && <ErrorMessage>{error}</ErrorMessage>}
         <Inline space="space.100">
           <Button appearance="primary" onClick={save} isDisabled={saving}>

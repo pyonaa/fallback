@@ -6,12 +6,15 @@ import Resolver from '@forge/resolver';
 import api, { route } from '@forge/api';
 import {
   getDepartment,
+  getMapping,
   getProcedure,
   getSystem,
   listDepartments,
+  listMappings,
   listProcedures,
   listSystems,
   saveDepartment,
+  saveMapping,
   saveProcedure,
   saveSystem,
 } from '../storage';
@@ -213,6 +216,37 @@ resolver.define(
       approvedOn,
       label: payload.isSample ? SAMPLE_LABEL : '',
     });
+    return { ok: true };
+  })
+);
+
+// ----- Mappings -----
+
+resolver.define(
+  'listMappings',
+  adminOnly(async () => ({ mappings: await listMappings() }))
+);
+
+// Says that a department depends on a system: when that system is down, the department
+// follows the procedure already saved for that pair (proc:<departmentId>:<systemId>).
+// payload: { systemId, departmentId }
+resolver.define(
+  'saveMapping',
+  adminOnly(async ({ payload }) => {
+    const systemId = cleanText(payload.systemId);
+    const departmentId = cleanText(payload.departmentId);
+    if (!systemId) return { error: 'Please choose a system.' };
+    if (!departmentId) return { error: 'Please choose a department.' };
+
+    // A procedure can only be saved for a real department and system, so this also checks those
+    if (!(await getProcedure(departmentId, systemId))) {
+      return { error: 'Add a procedure for this department and system first.' };
+    }
+    if (await getMapping(systemId, departmentId)) {
+      return { error: 'This department is already mapped to this system.' };
+    }
+
+    await saveMapping({ systemId, departmentId });
     return { ok: true };
   })
 );
