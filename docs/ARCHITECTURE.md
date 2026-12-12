@@ -34,9 +34,9 @@ Forge Key-Value Store (`@forge/kvs`, needs the `storage:app` scope). Each record
 | Department | `dept:emergency` | name, coordinator (required) and backup coordinator (optional, null if none), each with account ID, display name and work extension. Portal-only customers' account IDs start with `qm:`; store them as plain text. |
 | Procedure | `proc:emergency:lab-orders` | department, system, title, steps, version, approved by, approved on, label ("SAMPLE, NOT CLINICAL GUIDANCE" or empty) |
 | Mapping | `map:lab-orders:emergency` | which procedure that department follows when that system is down |
-| Settings | `settings` | acknowledgement deadline (minutes), back-entry deadline (hours), improvement owner (a licensed Jira user: account ID + display name), Jira project and issue type for improvement tasks, hospital time zone, procedure review period in months (procedureReviewMonths, used by Close the Gaps #53 to flag outdated procedures) |
+| Settings | `settings` | ackDeadlineMinutes (acknowledgement deadline in minutes), backEntryDeadlineHours (back-entry deadline in hours), procedureReviewMonths (procedure review period in months, used by Close the Gaps #53 to flag outdated procedures), timeZone (hospital time zone, e.g. `Asia/Manila`), improvementOwner (a licensed Jira user: `{ accountId, name }`, or null if not chosen yet), improvementProjectId and improvementIssueTypeId (Jira project and issue type IDs for improvement tasks, empty if not chosen yet) |
 | Phone tree | `phonetree` | name, role, work extension, order |
-| Activation | `act:<incidentKey>` (unplanned, e.g. `act:INC-12`), `act:plan-<n>` (planned), `act:drill-<n>` (drill) | type (unplanned, planned, drill), system, incident key (none for drills), scheduled start, scheduled end (planned only: its end time starts recovery), started at, ended at, status (scheduled, active, recovering, closed) |
+| Activation | `act:<incidentKey>` (unplanned, e.g. `act:INC-12`), `act:plan-<n>` (planned), `act:drill-<n>` (drill) | type (unplanned, planned, drill), systemIds (a list, because one incident can affect several systems), incident key (none for drills), scheduled start, scheduled end (planned only: its end time starts recovery), started at, ended at, status (scheduled, active, recovering, closed) |
 | Acknowledgement | `ack:<activationId>:<deptId>` (e.g. `ack:INC-12:emergency`) | status (waiting, acknowledged, overdue, stood down; stood-down departments are left out of escalation and recovery), acknowledged at, by whom (name), how (portal, board, agent, in advance), escalated at |
 | Recovery task | `rec:<activationId>:<deptId>` (e.g. `rec:INC-12:emergency`) | forms total, forms entered, deadline, done at |
 | Finding | `find:<activationId>:<n>` (e.g. `find:INC-12:1`) | type, department, short text, Jira task key once created |
@@ -51,10 +51,12 @@ Every flow must work on data entered by hand, not only on the demo loader's data
 
 Each department's acknowledgement deadline counts from the activation's "started at" time.
 
+A department mapped to more than one affected system gets one acknowledgement per activation, but sees each matching procedure.
+
 **Activate (unplanned)**
 1. An incident is created in Jira Service Management. The trigger runs.
 2. Ignore anything that isn't an incident.
-3. Find the affected system: read the incident's "Affected services" field through the normal Jira issue API (decided in #17; the beta Incident API failed both as the user and as the app). The field's ID differs per site (e.g. `customfield_10039`), so the code finds it by its type. Jira returns a service ID, not a name. Each system has an optional Jira service ID set in setup. Detection matches the incident's Affected services against it. If nothing matches, the team picks the system on the incident panel (#26). Jace confirms in #25. ⚠️
+3. Find the affected system: read the incident's "Affected services" field through the normal Jira issue API (decided in #17; the beta Incident API failed both as the user and as the app). The field's ID differs per site (e.g. `customfield_10039`), so the code finds it by its type. Jira returns a service ID, not a name. Each system has an optional Jira service ID set in setup. Detection matches the incident's Affected services against it. If nothing matches, the incident panel (#26) lets the team pick the system and offers "remember this service for <system>", which saves that system's `jiraServiceId`. Admins aren't expected to find the service ID themselves. Jace confirms in #25. ⚠️
 4. Create an activation, and one acknowledgement record per mapped department, set to "waiting". The activation key uses the incident key, so duplicate events don't create two activations.
 5. The portal banner and command board pick it up on their next refresh.
 

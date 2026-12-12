@@ -6,16 +6,24 @@ import Resolver from '@forge/resolver';
 import api, { route } from '@forge/api';
 import {
   getDepartment,
+  getMapping,
+  getPhoneTree,
   getProcedure,
+  getSettings,
   getSystem,
   listDepartments,
+  listMappings,
   listProcedures,
   listSystems,
   saveDepartment,
+  saveMapping,
+  savePhoneTree,
   saveProcedure,
+  saveSettings,
   saveSystem,
 } from '../storage';
 import { makeId } from '../storage/makeId';
+import demoHospital from '../demo/demo-hospital.json';
 
 const resolver = new Resolver();
 
@@ -213,6 +221,172 @@ resolver.define(
       approvedOn,
       label: payload.isSample ? SAMPLE_LABEL : '',
     });
+    return { ok: true };
+  })
+);
+
+// ----- Mappings -----
+
+resolver.define(
+  'listMappings',
+  adminOnly(async () => ({ mappings: await listMappings() }))
+);
+
+// Says that a department depends on a system: when that system is down, the department
+// follows the procedure already saved for that pair (proc:<departmentId>:<systemId>).
+// payload: { systemId, departmentId }
+resolver.define(
+  'saveMapping',
+  adminOnly(async ({ payload }) => {
+    const systemId = cleanText(payload.systemId);
+    const departmentId = cleanText(payload.departmentId);
+    if (!systemId) return { error: 'Please choose a system.' };
+    if (!departmentId) return { error: 'Please choose a department.' };
+
+    // A procedure can only be saved for a real department and system, so this also checks those
+    if (!(await getProcedure(departmentId, systemId))) {
+      return { error: 'Add a procedure for this department and system first.' };
+    }
+    if (await getMapping(systemId, departmentId)) {
+      return { error: 'This department is already mapped to this system.' };
+    }
+
+    await saveMapping({ systemId, departmentId });
+    return { ok: true };
+  })
+);
+
+// ----- Settings -----
+
+// Every time zone name the server knows, such as "Asia/Manila".
+// The screen's dropdown uses this list too, so it only offers names that can be saved.
+const TIME_ZONES = Intl.supportedValuesOf('timeZone');
+
+// Gives back the saved settings, or the sample hospital's defaults if nothing is saved yet
+// (10 minutes, 24 hours, 12 months, Asia/Manila), plus the list of time zones.
+resolver.define(
+  'getSettings',
+  adminOnly(async () => ({
+    settings: (await getSettings()) ?? demoHospital.settings,
+    timeZones: TIME_ZONES,
+  }))
+);
+
+// Gives back every Jira project the admin can see, each with the issue types it can use,
+// so the screen can offer them in dropdowns for improvement tasks (Close the Gaps).
+// .asUser() because an admin opened the screen. Needs the read:jira-work scope.
+resolver.define(
+  'listJiraProjects',
+  adminOnly(async () => {
+    const projects = [];
+    let startAt = 0;
+    let isLast = false;
+    // Jira sends at most 100 projects at a time, so keep asking until it says that was the last
+    while (!isLast) {
+      const response = await api
+        .asUser()
+        .requestJira(
+          route`/rest/api/3/project/search?expand=issueTypes&maxResults=100&startAt=${startAt}`
+        );
+      if (!response.ok) {
+        return { error: `Couldn't load Jira projects (status ${response.status}).` };
+      }
+      const page = await response.json();
+      for (const project of page.values) {
+        projects.push({
+          id: project.id,
+          name: `${project.name} (${project.key})`,
+          // Sub-tasks are left out: a sub-task can only be made inside another task
+          issueTypes: (project.issueTypes ?? [])
+            .filter((issueType) => !issueType.subtask)
+            .map((issueType) => ({ id: issueType.id, name: issueType.name })),
+        });
+      }
+      startAt += page.values.length;
+      isLast = page.isLast || page.values.length === 0;
+    }
+    return { projects };
+  })
+);
+
+// Gives back a whole number of at least 1, or null if the value isn't one (like "", "0" or "2.5")
+const readWholeNumber = (value) => {
+  const number = Number(value);
+  return Number.isInteger(number) && number >= 1 ? number : null;
+};
+
+// Saves the one settings record.
+// payload: { ackDeadlineMinutes, backEntryDeadlineHours, procedureReviewMonths, timeZone,
+//            improvementOwner: { accountId, name }, improvementProjectId, improvementIssueTypeId }
+// The improvement owner, project and issue type may be empty for now; Close the Gaps needs them.
+resolver.define(
+  'saveSettings',
+  adminOnly(async ({ payload }) => {
+    const ackDeadlineMinutes = readWholeNumber(payload.ackDeadlineMinutes);
+    const backEntryDeadlineHours = readWholeNumber(payload.backEntryDeadlineHours);
+    const procedureReviewMonths = readWholeNumber(payload.procedureReviewMonths);
+    const timeZone = cleanText(payload.timeZone);
+    const ownerAccountId = cleanText(payload.improvementOwner?.accountId);
+    const improvementProjectId = cleanText(payload.improvementProjectId);
+    const improvementIssueTypeId = cleanText(payload.improvementIssueTypeId);
+
+    if (!ackDeadlineMinutes) {
+      return { error: 'The acknowledgement deadline must be a whole number of minutes, at least 1.' };
+    }
+    if (!backEntryDeadlineHours) {
+      return { error: 'The back-entry deadline must be a whole number of hours, at least 1.' };
+    }
+    if (!procedureReviewMonths) {
+      return { error: 'The procedure review period must be a whole number of months, at least 1.' };
+    }
+    if (!TIME_ZONES.includes(timeZone)) return { error: 'Please choose a time zone from the list.' };
+    if (improvementIssueTypeId && !improvementProjectId) {
+      return { error: 'Please choose a project for the issue type.' };
+    }
+
+    await saveSettings({
+      ...(await getSettings()),
+      ackDeadlineMinutes,
+      backEntryDeadlineHours,
+      procedureReviewMonths,
+      timeZone,
+      // null means nobody is chosen yet
+      improvementOwner: ownerAccountId
+        ? { accountId: ownerAccountId, name: cleanText(payload.improvementOwner?.name) }
+        : null,
+      improvementProjectId,
+      improvementIssueTypeId,
+    });
+    return { ok: true };
+  })
+);
+
+// ----- Phone tree -----
+
+// The phone tree is one record: the whole call list, in calling order.
+// Nothing saved yet means an empty list.
+resolver.define(
+  'getPhoneTree',
+  adminOnly(async () => ({ phoneTree: (await getPhoneTree()) ?? [] }))
+);
+
+// Saves the whole call list. Adding, editing, moving and removing a row all send the new list.
+// payload: { phoneTree: [{ name, role (optional), extension }, ...] } in calling order.
+// order is worked out here from each row's place in the list (1, 2, 3...), so it's never typed.
+resolver.define(
+  'savePhoneTree',
+  adminOnly(async ({ payload }) => {
+    if (!Array.isArray(payload.phoneTree)) return { error: 'The phone tree must be a list.' };
+    const phoneTree = payload.phoneTree.map((row, index) => ({
+      order: index + 1,
+      name: cleanText(row?.name),
+      role: cleanText(row?.role),
+      extension: cleanText(row?.extension),
+    }));
+    if (phoneTree.some((row) => !row.name)) return { error: 'Please enter a name.' };
+    if (phoneTree.some((row) => !row.extension)) return { error: 'Please enter an extension.' };
+
+    await savePhoneTree(phoneTree);
     return { ok: true };
   })
 );
