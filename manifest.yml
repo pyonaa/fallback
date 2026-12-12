@@ -6,6 +6,14 @@ modules:
         function: resolver
       render: native
       title: Fallback
+  # Setup screens for Jira admins (task #23), shown under Jira admin settings → Apps
+  jira:adminPage:
+    - key: fallback-setup
+      resource: setup
+      resolver:
+        function: setup-resolver
+      render: native
+      title: Fallback setup
   rovo:agent:
     - key: downtime-coach
       name: Downtime Coach
@@ -45,9 +53,14 @@ modules:
       handler: index.handler
     - key: listActiveDowntimes
       handler: index.listActiveDowntimes
+    # Backend for the setup screens only, so other pages can't call setup actions
+    - key: setup-resolver
+      handler: index.setupHandler
 resources:
   - key: main
     path: src/frontend/index.jsx
+  - key: setup
+    path: src/frontend/setup/index.jsx
 permissions:
   scopes:
     # Read Jira issues and their fields, such as an incident's "Affected services" (decided in task #17)
