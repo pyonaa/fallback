@@ -7,6 +7,7 @@ import api, { route } from '@forge/api';
 import {
   getDepartment,
   getMapping,
+  getPhoneTree,
   getProcedure,
   getSettings,
   getSystem,
@@ -16,6 +17,7 @@ import {
   listSystems,
   saveDepartment,
   saveMapping,
+  savePhoneTree,
   saveProcedure,
   saveSettings,
   saveSystem,
@@ -355,6 +357,36 @@ resolver.define(
       improvementProjectId,
       improvementIssueTypeId,
     });
+    return { ok: true };
+  })
+);
+
+// ----- Phone tree -----
+
+// The phone tree is one record: the whole call list, in calling order.
+// Nothing saved yet means an empty list.
+resolver.define(
+  'getPhoneTree',
+  adminOnly(async () => ({ phoneTree: (await getPhoneTree()) ?? [] }))
+);
+
+// Saves the whole call list. Adding, editing, moving and removing a row all send the new list.
+// payload: { phoneTree: [{ name, role (optional), extension }, ...] } in calling order.
+// order is worked out here from each row's place in the list (1, 2, 3...), so it's never typed.
+resolver.define(
+  'savePhoneTree',
+  adminOnly(async ({ payload }) => {
+    if (!Array.isArray(payload.phoneTree)) return { error: 'The phone tree must be a list.' };
+    const phoneTree = payload.phoneTree.map((row, index) => ({
+      order: index + 1,
+      name: cleanText(row?.name),
+      role: cleanText(row?.role),
+      extension: cleanText(row?.extension),
+    }));
+    if (phoneTree.some((row) => !row.name)) return { error: 'Please enter a name.' };
+    if (phoneTree.some((row) => !row.extension)) return { error: 'Please enter an extension.' };
+
+    await savePhoneTree(phoneTree);
     return { ok: true };
   })
 );
