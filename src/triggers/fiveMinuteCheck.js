@@ -1,0 +1,144 @@
+// Runs every 5 minutes in the background (see scheduledTrigger in manifest.yml).
+// Finds departments that missed the acknowledgement deadline, marks them overdue
+// and asks their backup coordinators to step in (task #29).
+
+import api, { route } from '@forge/api';
+import {
+  getAcknowledgement,
+  getDepartment,
+  getSettings,
+  getSystem,
+  listAcknowledgements,
+  listActivations,
+  markOverdue,
+} from '../storage';
+import demoHospital from '../demo/demo-hospital.json';
+
+// ----- The incident comment -----
+// Jira comments are built from small blocks called nodes, such as a paragraph or a mention.
+
+const textNode = (text) => ({ type: 'text', text });
+const paragraph = (...nodes) => ({ type: 'paragraph', content: nodes });
+
+// " (ext. 2102)", or nothing if the person has no extension saved
+const extensionText = (person) => (person.extension ? ` (ext. ${person.extension})` : '');
+
+// One line of the comment, about one late department
+const departmentLine = ({ name, coordinator, backup }) => {
+  if (!backup) {
+    return paragraph(
+      textNode(
+        `${name}: no backup coordinator. Please call ${coordinator.name}${extensionText(coordinator)}.`
+      )
+    );
+  }
+  // Portal-only customers can't be mentioned in Jira. Their account IDs start with "qm:".
+  const person = backup.accountId.startsWith('qm:')
+    ? textNode(backup.name)
+    : { type: 'mention', attrs: { id: backup.accountId, text: `@${backup.name}` } };
+  return paragraph(
+    textNode(`${name}: `),
+    person,
+    textNode(`${extensionText(backup)}, please acknowledge.`)
+  );
+};
+
+// Adds one comment to the incident that lists every late department.
+// .asApp() because no person is using the app when the check runs.
+const postComment = async (incidentKey, systemNames, departments, deadlineMinutes) => {
+  const count = departments.length === 1 ? '1 department' : `${departments.length} departments`;
+  const headline =
+    `${systemNames.join(', ')} downtime: ${count} missed ` +
+    `the ${deadlineMinutes}-minute acknowledgement deadline.`;
+
+  const response = await api.asApp().requestJira(route`/rest/api/3/issue/${incidentKey}/comment`, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      body: {
+        type: 'doc',
+        version: 1,
+        content: [
+          paragraph({ ...textNode(headline), marks: [{ type: 'strong' }] }),
+          {
+            type: 'bulletList',
+            content: departments.map((department) => ({
+              type: 'listItem',
+              content: [departmentLine(department)],
+            })),
+          },
+        ],
+      },
+      // Makes it an internal note, so portal customers don't see staff names
+      properties: [{ key: 'sd.public.comment', value: { internal: true } }],
+    }),
+  });
+  if (!response.ok) {
+    throw new Error(`Couldn't comment on ${incidentKey} (status ${response.status})`);
+  }
+};
+
+// ----- Escalation -----
+
+// Marks one downtime's waiting departments as overdue, then comments on its incident
+const escalate = async (activation, deadlineMinutes) => {
+  const waiting = (await listAcknowledgements(activation.id)).filter(
+    (acknowledgement) => acknowledgement.status === 'waiting'
+  );
+  if (waiting.length === 0) return;
+
+  // Read all the names first. Once departments are marked overdue, later checks skip them,
+  // so as little as possible should be able to fail between marking them and commenting.
+  const systems = await Promise.all(activation.systemIds.map((systemId) => getSystem(systemId)));
+  const departments = await Promise.all(
+    waiting.map(({ departmentId }) => getDepartment(departmentId))
+  );
+
+  // allSettled waits for every department, even if saving one of them fails.
+  // A department that fails stays "waiting", so the next check tries it again.
+  const escalatedAt = new Date().toISOString();
+  const results = await Promise.allSettled(
+    waiting.map(async ({ departmentId }) => {
+      // The list can be a moment out of date, so read the record again before changing it
+      const current = await getAcknowledgement(activation.id, departmentId);
+      return current?.status === 'waiting' && markOverdue(current, escalatedAt);
+    })
+  );
+  results
+    .filter((result) => result.status === 'rejected')
+    .forEach((result) => console.error(`${activation.id}: couldn't mark overdue:`, result.reason));
+
+  const late = departments.filter((department, index) => results[index].value === true);
+  if (late.length === 0) return;
+  console.log(`${activation.id}: marked overdue:`, late.map((department) => department.id));
+
+  // Drills and planned downtimes have no incident to comment on
+  if (!activation.incidentKey) return;
+  const systemNames = systems.map((system) => system.name);
+  await postComment(activation.incidentKey, systemNames, late, deadlineMinutes);
+};
+
+const escalateLateDepartments = async () => {
+  // Same defaults as the Settings tab when nothing is saved yet
+  const { ackDeadlineMinutes } = (await getSettings()) ?? demoHospital.settings;
+  const pastDeadline = (await listActivations()).filter(
+    (activation) =>
+      activation.status === 'active' &&
+      Date.now() >= Date.parse(activation.startedAt) + ackDeadlineMinutes * 60 * 1000
+  );
+
+  for (const activation of pastDeadline) {
+    try {
+      await escalate(activation, ackDeadlineMinutes);
+    } catch (error) {
+      // Log it and carry on, so one problem doesn't stop the other downtimes
+      console.error(`${activation.id}: escalation failed:`, error);
+    }
+  }
+};
+
+// Forge allows only one 5-minute trigger per app, so planned downtime (task #30)
+// also has to start from here.
+export const handleFiveMinuteCheck = async () => {
+  await escalateLateDepartments();
+};

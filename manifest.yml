@@ -56,9 +56,17 @@ modules:
       events:
         - avi:jira:created:issue
         - avi:jira:updated:issue
+  # Marks departments that missed the acknowledgement deadline as overdue (task #29).
+  # Forge allows only one fiveMinute trigger per app, so planned downtime (task #30) shares it.
+  scheduledTrigger:
+    - key: five-minute-check
+      function: handleFiveMinuteCheck
+      interval: fiveMinute
   function:
     - key: handleIncident
       handler: index.handleIncident
+    - key: handleFiveMinuteCheck
+      handler: index.handleFiveMinuteCheck
     - key: resolver
       handler: index.handler
     - key: listActiveDowntimes
@@ -77,6 +85,8 @@ permissions:
   scopes:
     # Read Jira issues and their fields, such as an incident's "Affected services" (decided in task #17)
     - read:jira-work
+    # Comment on the incident when departments miss the acknowledgement deadline (task #29)
+    - write:jira-work
     # Save and read Fallback's own records, such as departments and procedures, in Forge's storage (task #22)
     - storage:app
 app:

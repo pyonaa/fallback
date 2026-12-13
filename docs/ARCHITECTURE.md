@@ -112,7 +112,7 @@ A department mapped to more than one affected system gets one acknowledgement pe
 | --- | --- | --- |
 | `storage:app` | Key-Value Store | ✅ |
 | `read:jira-work` | Issue events, reading incidents, including the incident's Affected services field (#17) | ✅ |
-| `write:jira-work` | Comments for escalation, Close the Gaps tasks | ⚠️ |
+| `write:jira-work` | Comments for escalation (tested in #29), Close the Gaps tasks (not tested yet) | ✅ / ⚠️ |
 | `read:jira-user` | Showing coordinator names | ⚠️ |
 
 Rule: as few scopes as possible. Adding a scope means redeploying and then `forge install --upgrade`. `forge lint` reports missing scopes.
@@ -143,7 +143,7 @@ A judge's site needs: a JSM project with the Incident issue type, Rovo turned on
 | Portal acknowledgements | Portal-only customers can't see or use the header | Coordinators acknowledge as Jira users from the command board | #18 (passed) |
 | Rovo agent actions | The agent can't run its actions on the demo site | Keep the agent to answering from procedures; actions get done on the board | #19 (passed) |
 | Printable pack | Print support in UI Kit is unclear | A plain print-friendly page and the browser's print | #33 |
-| 5-minute check | Runs late, runs twice, or a failed run isn't retried | Save "escalated at" before notifying; board shows overdue from timestamps | #29 |
+| 5-minute check | Runs late, runs twice, or a failed run isn't retried | Save "escalated at" before notifying; only the run that changed the status from "waiting" notifies; board shows overdue from timestamps | #29 (passed: one comment on a real site; simultaneous runs only simulated) |
 | Issue events | A new incident sometimes arrives as an "updated" event, or without a changelog | Treat an unknown incident in an update as new; check the issue's current status, not only the changelog | #25 |
 | Admin page | Hard to reach: Jira Settings → Apps redirects to Connected apps | A Setup tab on the command board, shown only to Jira admins | #23 (passed: reachable from the sidebar under Jira admin settings → Marketplace apps, no `useAsConfig` needed) |
 | Coordinator picker | UserPicker doesn't list portal-only customers | Admins type the account ID and display name instead | #23 step 3 |

@@ -16,3 +16,6 @@ export const listActiveDowntimes = (payload) => {
 
 // Starts a downtime when a Jira incident affects a hospital system (task #25)
 export { handleIncident } from './triggers/incident';
+
+// Every 5 minutes: escalates departments that missed the deadline (task #29)
+export { handleFiveMinuteCheck } from './triggers/fiveMinuteCheck';
