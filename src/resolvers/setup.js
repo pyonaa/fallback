@@ -5,6 +5,7 @@
 import Resolver from '@forge/resolver';
 import api, { route } from '@forge/api';
 import {
+  deleteAllRecords,
   getDepartment,
   getMapping,
   getPhoneTree,
@@ -23,6 +24,7 @@ import {
   saveSystem,
 } from '../storage';
 import { makeId } from '../storage/makeId';
+import { loadDemoHospital } from '../demo';
 import demoHospital from '../demo/demo-hospital.json';
 
 const resolver = new Resolver();
@@ -389,6 +391,21 @@ resolver.define(
     await savePhoneTree(phoneTree);
     return { ok: true };
   })
+);
+
+// ----- Demo (task #24) -----
+
+// Loads the sample hospital. The admin who clicked becomes every coordinator and backup.
+// Gives back { saved } with the counts, or { error } if something is already saved.
+resolver.define(
+  'loadDemoHospital',
+  adminOnly(({ context }) => loadDemoHospital(context.accountId))
+);
+
+// Deletes everything Fallback has saved. Gives back how many records were deleted.
+resolver.define(
+  'resetAllData',
+  adminOnly(async () => ({ deleted: await deleteAllRecords() }))
 );
 
 export const handler = resolver.getDefinitions();
