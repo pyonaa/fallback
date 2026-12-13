@@ -140,7 +140,7 @@ A judge's site needs: a JSM project with the Incident issue type, Rovo turned on
 | Risk | What could go wrong | Fallback | Checked in |
 | --- | --- | --- | --- |
 | Affected services field | Field ID differs per site; Jira gives a service ID, not a name | Find the field by its type; match against each system's Jira service ID; if nothing matches, the team picks the system on the incident panel (#26) | #17, #25 |
-| Portal acknowledgements | Portal-only customers can't see or use the header | Coordinators acknowledge as Jira users from the board or incident panel | #18 (passed) |
+| Portal acknowledgements | Portal-only customers can't see or use the header | Coordinators acknowledge as Jira users from the command board | #18 (passed) |
 | Rovo agent actions | The agent can't run its actions on the demo site | Keep the agent to answering from procedures; actions get done on the board | #19 (passed) |
 | Printable pack | Print support in UI Kit is unclear | A plain print-friendly page and the browser's print | #33 |
 | 5-minute check | Runs late, runs twice, or a failed run isn't retried | Save "escalated at" before notifying; board shows overdue from timestamps | #29 |
