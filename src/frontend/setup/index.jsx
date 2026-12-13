@@ -18,6 +18,7 @@ import { ProceduresScreen } from './procedures';
 import { MappingScreen } from './mapping';
 import { SettingsScreen } from './settings';
 import { PhoneTreeScreen } from './phonetree';
+import { DemoScreen } from './demo';
 
 const App = () => {
   const [isAdmin, setIsAdmin] = useState(null); // null means "still checking"
@@ -49,6 +50,7 @@ const App = () => {
             <Tab>Mapping</Tab>
             <Tab>Settings</Tab>
             <Tab>Phone tree</Tab>
+            <Tab>Demo</Tab>
           </TabList>
           {/* Only the open tab's screen is shown. Each time a tab is opened its screen
               starts fresh and loads its data again, so changes made on other tabs show up. */}
@@ -58,6 +60,7 @@ const App = () => {
           <TabPanel>{openTab === 3 && <MappingScreen />}</TabPanel>
           <TabPanel>{openTab === 4 && <SettingsScreen />}</TabPanel>
           <TabPanel>{openTab === 5 && <PhoneTreeScreen />}</TabPanel>
+          <TabPanel>{openTab === 6 && <DemoScreen />}</TabPanel>
         </Tabs>
       )}
       {isAdmin === false && (
