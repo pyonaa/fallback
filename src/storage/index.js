@@ -120,6 +120,25 @@ export const getAcknowledgement = (activationId, departmentId) =>
   kvs.get(acknowledgementKey(activationId, departmentId));
 export const listAcknowledgements = (activationId) => listValues(acknowledgementKey(activationId));
 
+// Marks a waiting department as overdue. escalatedAt is the time it was marked.
+// Returns true only for the call that changed it from "waiting", so if the 5-minute check
+// runs twice at the same moment, only one run gets true and notifies people.
+export const markOverdue = async (acknowledgement, escalatedAt) => {
+  const key = acknowledgementKey(acknowledgement.activationId, acknowledgement.departmentId);
+  // PREVIOUS makes Forge give back the value that this save replaced
+  const replaced = await kvs.set(
+    key,
+    { ...acknowledgement, status: 'overdue', escalatedAt },
+    { keyPolicy: 'OVERRIDE', returnValue: 'PREVIOUS' }
+  );
+  const previous = replaced?.value;
+  if (previous?.status === 'waiting') return true;
+
+  // Someone acknowledged at the very same moment, so put their record back
+  if (previous && previous.status !== 'overdue') await kvs.set(key, previous);
+  return false;
+};
+
 // ----- Recovery tasks: { activationId, departmentId, ... } -----
 
 export const saveRecoveryTask = (recoveryTask) =>
