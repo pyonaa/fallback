@@ -1,5 +1,6 @@
 export { handler } from './resolvers';
 export { handler as setupHandler } from './resolvers/setup';
+export { handler as portalHandler } from './resolvers/portal';
 
 // Task 19 test: gives the Rovo agent a fixed list of made-up downtimes.
 // "payload" holds what the agent sends in, here an optional system name.
