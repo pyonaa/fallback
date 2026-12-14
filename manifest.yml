@@ -10,8 +10,9 @@ modules:
   jiraServiceManagement:portalHeader:
     - key: portal-ack-test
       resource: portal-ack
+      # Its own backend, so portal customers can't call the command board's actions
       resolver:
-        function: resolver
+        function: portal-resolver
       render: native
       # Let portal customers (not just Jira users) see and use it
       unlicensedAccess:
@@ -74,6 +75,9 @@ modules:
     # Backend for the setup screens only, so other pages can't call setup actions
     - key: setup-resolver
       handler: index.setupHandler
+    # Backend for the portal banner only (task #32)
+    - key: portal-resolver
+      handler: index.portalHandler
 resources:
   - key: main
     path: src/frontend/index.jsx

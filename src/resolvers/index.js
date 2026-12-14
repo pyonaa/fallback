@@ -1,6 +1,5 @@
 import Resolver from '@forge/resolver';
 import api, { route } from '@forge/api';
-import { kvs } from '@forge/kvs';
 import {
   acknowledgeDepartment,
   getAcknowledgement,
@@ -23,25 +22,11 @@ resolver.define('getText', (req) => {
   return 'Hello, world!';
 });
 
-// Task 18 test: runs when someone presses Acknowledge in the customer portal.
-// "req.context" says who pressed it. We save only their account ID, account type and the time.
-resolver.define('acknowledgeTest', async (req) => {
-  console.log('Task 18 context:', req.context);
-  const record = {
-    accountId: req.context.accountId,
-    accountType: req.context.accountType,
-    pressedAt: new Date().toISOString(),
-  };
-  // Each press gets its own key (the time in milliseconds), so presses don't overwrite each other
-  await kvs.set(`ack-test-${Date.now()}`, record);
-  console.log('Task 18 saved:', record);
-  return record;
-});
-
 // ----- Command board (task #27) -----
+// Pieces marked "export" are shared with the portal banner (src/resolvers/portal.js).
 
 // "10:52" on a 24-hour clock, in the hospital's time zone
-const formatClockTime = (isoTime, timeZone) =>
+export const formatClockTime = (isoTime, timeZone) =>
   isoTime &&
   new Date(isoTime).toLocaleTimeString('en-GB', {
     hour: '2-digit',
@@ -51,8 +36,33 @@ const formatClockTime = (isoTime, timeZone) =>
   });
 
 // "ICU", "ICU and Ward 3B", or "Emergency, ICU and Ward 3B"
-const joinNames = (names) =>
+export const joinNames = (names) =>
   names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+
+// The downtime or drill that started most recently. Scheduled, recovering and closed ones are left out.
+export const newestActive = (activations) =>
+  activations
+    .filter((item) => item.status === 'active')
+    .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
+
+// The affected systems. A system deleted since then shows its ID as its name.
+export const loadSystems = (activation) =>
+  Promise.all(
+    activation.systemIds.map(async (systemId) => (await getSystem(systemId)) ?? { id: systemId, name: systemId })
+  );
+
+// A department's procedures for the affected systems.
+// A department mapped to two affected systems sees both procedures.
+export const findProcedures = async (systems, departmentId) => {
+  const procedures = await Promise.all(
+    systems.map(async (system) => {
+      if (!(await getMapping(system.id, departmentId))) return null;
+      const procedure = await getProcedure(departmentId, system.id);
+      return procedure && { ...procedure, title: procedure.title || system.name, systemName: system.name };
+    })
+  );
+  return procedures.filter(Boolean);
+};
 
 // "1 department" or "4 departments"
 const countText = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -132,9 +142,7 @@ resolver.define('getCommandBoard', async () => {
   const loadedTime = formatTime(new Date(now).toISOString());
 
   const activations = await listActivations();
-  const activation = activations
-    .filter((item) => item.status === 'active')
-    .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
+  const activation = newestActive(activations);
   if (!activation) {
     // No drill can start while a downtime is active or still in recovery.
     // A scheduled planned downtime doesn't block it (to revisit in task #30).
@@ -145,9 +153,7 @@ resolver.define('getCommandBoard', async () => {
   const startedAt = Date.parse(activation.startedAt);
   const deadlineAt = startedAt + ackDeadlineMinutes * 60 * 1000;
 
-  const systems = await Promise.all(
-    activation.systemIds.map(async (systemId) => (await getSystem(systemId)) ?? { id: systemId, name: systemId })
-  );
+  const systems = await loadSystems(activation);
   const systemNames = joinNames(systems.map((system) => system.name));
 
   const acknowledgements = await listAcknowledgements(activation.id);
@@ -155,15 +161,7 @@ resolver.define('getCommandBoard', async () => {
     acknowledgements.map(async (acknowledgement) => {
       const { departmentId } = acknowledgement;
       const department = await getDepartment(departmentId);
-
-      // A department mapped to two affected systems sees both procedures
-      const procedures = await Promise.all(
-        systems.map(async (system) => {
-          if (!(await getMapping(system.id, departmentId))) return null;
-          const procedure = await getProcedure(departmentId, system.id);
-          return procedure && { ...procedure, title: procedure.title || system.name };
-        })
-      );
+      const procedures = await findProcedures(systems, departmentId);
 
       return {
         ...acknowledgement,
@@ -179,7 +177,7 @@ resolver.define('getCommandBoard', async () => {
           .filter(Boolean)
           .join(' · '),
         escalatedTime: formatTime(acknowledgement.escalatedAt),
-        procedures: procedures.filter(Boolean),
+        procedures,
       };
     })
   );
@@ -237,19 +235,20 @@ const canAcknowledge = async (activation, department, accountId) => {
   return data.permissions?.EDIT_ISSUES?.havePermission === true;
 };
 
-// Records that a department phoned in, on its behalf. Only the first acknowledgement counts.
-// payload: { activationId, departmentId }
+// Saves an acknowledgement after the checks the board and the portal share. Only the first one counts.
+// whoIsAcknowledging(activation, department) gives the name to save as acknowledgedBy,
+// or nothing if this person isn't allowed. how is 'board' or 'portal'.
 // Returns { ok: true }, { error } (shown to the person), or
 // { alreadyAcknowledged: { by, time } } when someone else was first.
-resolver.define('acknowledge', async ({ payload, context }) => {
-  const { activationId, departmentId } = payload ?? {};
+export const acknowledgeFor = async ({ activationId, departmentId, accountId, how, whoIsAcknowledging }) => {
   const activation = activationId && (await getActivation(activationId));
   if (activation?.status !== 'active') return { error: 'This downtime is no longer active.' };
 
   const current = await getAcknowledgement(activationId, departmentId);
   if (!current) throw new Error(`${departmentId} isn't part of ${activationId}`);
   const department = await getDepartment(departmentId);
-  if (!(await canAcknowledge(activation, department, context.accountId))) return { error: NOT_ALLOWED };
+  const acknowledgedBy = await whoIsAcknowledging(activation, department);
+  if (!acknowledgedBy) return { error: NOT_ALLOWED };
 
   const { timeZone } = (await getSettings()) ?? demoHospital.settings;
   // Tells the person who acknowledged first, and when
@@ -271,11 +270,24 @@ resolver.define('acknowledge', async ({ payload, context }) => {
 
   const result = await acknowledgeDepartment(current, {
     acknowledgedAt: new Date().toISOString(),
-    acknowledgedBy: department.coordinator.name,
-    acknowledgedHow: 'board',
-    recordedByAccountId: context.accountId,
+    acknowledgedBy,
+    acknowledgedHow: how,
+    recordedByAccountId: accountId,
   });
   return result.saved ? { ok: true } : answerFor(result.previous);
-});
+};
+
+// Records that a department phoned in, on its behalf. payload: { activationId, departmentId }
+resolver.define('acknowledge', ({ payload, context }) =>
+  acknowledgeFor({
+    activationId: payload?.activationId,
+    departmentId: payload?.departmentId,
+    accountId: context.accountId,
+    how: 'board',
+    // The incident team records it for the department, so the coordinator's name is saved
+    whoIsAcknowledging: async (activation, department) =>
+      (await canAcknowledge(activation, department, context.accountId)) ? department.coordinator.name : null,
+  })
+);
 
 export const handler = resolver.getDefinitions();
