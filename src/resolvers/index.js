@@ -1,6 +1,10 @@
 import Resolver from '@forge/resolver';
+import api, { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
 import {
+  acknowledgeDepartment,
+  getAcknowledgement,
+  getActivation,
   getDepartment,
   getMapping,
   getProcedure,
@@ -35,6 +39,16 @@ resolver.define('acknowledgeTest', async (req) => {
 });
 
 // ----- Command board (task #27) -----
+
+// "10:52" on a 24-hour clock, in the hospital's time zone
+const formatClockTime = (isoTime, timeZone) =>
+  isoTime &&
+  new Date(isoTime).toLocaleTimeString('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZone,
+  });
 
 // "ICU", "ICU and Ward 3B", or "Emergency, ICU and Ward 3B"
 const joinNames = (names) =>
@@ -111,15 +125,7 @@ resolver.define('checkAdmin', async () => ({ isAdmin: await isJiraAdmin() }));
 resolver.define('getCommandBoard', async () => {
   // Same defaults as the Settings tab when nothing is saved yet
   const { ackDeadlineMinutes, timeZone } = (await getSettings()) ?? demoHospital.settings;
-  // "10:52" on a 24-hour clock, in the hospital's time zone
-  const formatTime = (isoTime) =>
-    isoTime &&
-    new Date(isoTime).toLocaleTimeString('en-GB', {
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-      timeZone,
-    });
+  const formatTime = (isoTime) => formatClockTime(isoTime, timeZone);
 
   const now = Date.now();
   // Lets the board say how old its data is if a later refresh fails
@@ -182,6 +188,7 @@ resolver.define('getCommandBoard', async () => {
   return {
     loadedTime,
     activation: {
+      id: activation.id,
       type: activation.type,
       incidentKey: activation.incidentKey ?? null,
       systemNames,
@@ -199,6 +206,76 @@ resolver.define('getCommandBoard', async () => {
       time: formatTime(event.at),
     })),
   };
+});
+
+// ----- Acknowledge from the board (task #28) -----
+
+const NOT_ALLOWED = "Only this department's coordinator or backup, or the incident team, can acknowledge.";
+
+// Who may acknowledge (docs/ARCHITECTURE.md, section 7): the department's coordinator or backup,
+// or the incident team, meaning people who can edit the incident.
+// Drills and planned downtimes have no incident and section 7 doesn't cover them,
+// so for those anyone who can open the board may acknowledge.
+const canAcknowledge = async (activation, department, accountId) => {
+  if (!activation.incidentKey) return true;
+  const people = [department.coordinator, department.backup].filter(Boolean);
+  if (accountId && people.some((person) => person.accountId === accountId)) return true;
+
+  // .asUser() makes Jira answer about the person who pressed the button
+  const response = await api
+    .asUser()
+    .requestJira(
+      route`/rest/api/3/mypermissions?issueKey=${activation.incidentKey}&permissions=EDIT_ISSUES`
+    );
+  if (!response.ok) {
+    // For example a missing scope (permission) in manifest.yml shows up here, in "forge logs"
+    throw new Error(
+      `Couldn't check edit permission on ${activation.incidentKey} (status ${response.status})`
+    );
+  }
+  const data = await response.json();
+  return data.permissions?.EDIT_ISSUES?.havePermission === true;
+};
+
+// Records that a department phoned in, on its behalf. Only the first acknowledgement counts.
+// payload: { activationId, departmentId }
+// Returns { ok: true }, { error } (shown to the person), or
+// { alreadyAcknowledged: { by, time } } when someone else was first.
+resolver.define('acknowledge', async ({ payload, context }) => {
+  const { activationId, departmentId } = payload ?? {};
+  const activation = activationId && (await getActivation(activationId));
+  if (activation?.status !== 'active') return { error: 'This downtime is no longer active.' };
+
+  const current = await getAcknowledgement(activationId, departmentId);
+  if (!current) throw new Error(`${departmentId} isn't part of ${activationId}`);
+  const department = await getDepartment(departmentId);
+  if (!(await canAcknowledge(activation, department, context.accountId))) return { error: NOT_ALLOWED };
+
+  const { timeZone } = (await getSettings()) ?? demoHospital.settings;
+  // Tells the person who acknowledged first, and when
+  const answerFor = (record) => {
+    if (record?.status === 'acknowledged') {
+      return {
+        alreadyAcknowledged: {
+          by: record.acknowledgedBy,
+          time: formatClockTime(record.acknowledgedAt, timeZone),
+        },
+      };
+    }
+    if (record?.status === 'stood down') return { error: 'This department has been stood down.' };
+    throw new Error(`${activationId}:${departmentId} can't be acknowledged (${record?.status})`);
+  };
+
+  // Only waiting and overdue departments can be acknowledged
+  if (!['waiting', 'overdue'].includes(current.status)) return answerFor(current);
+
+  const result = await acknowledgeDepartment(current, {
+    acknowledgedAt: new Date().toISOString(),
+    acknowledgedBy: department.coordinator.name,
+    acknowledgedHow: 'board',
+    recordedByAccountId: context.accountId,
+  });
+  return result.saved ? { ok: true } : answerFor(result.previous);
 });
 
 export const handler = resolver.getDefinitions();

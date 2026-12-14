@@ -139,6 +139,38 @@ export const markOverdue = async (acknowledgement, escalatedAt) => {
   return false;
 };
 
+// Acknowledges a waiting or overdue department. Only the first acknowledgement counts.
+// current is the record as just read with getAcknowledgement.
+// fields: { acknowledgedAt, acknowledgedBy, acknowledgedHow, recordedByAccountId }
+// Returns { saved: true }, or { saved: false, previous } when it can't be acknowledged any more
+// (previous is the record found: someone else acknowledged first, or it was stood down).
+// Like markOverdue, it saves and gets back the record it replaced, so if two people press
+// at the same moment, exactly one of them gets saved: true.
+export const acknowledgeDepartment = async (current, fields) => {
+  const key = acknowledgementKey(current.activationId, current.departmentId);
+  // PREVIOUS makes Forge give back the value that this save replaced
+  const replaced = await kvs.set(
+    key,
+    { ...current, ...fields, status: 'acknowledged' },
+    { keyPolicy: 'OVERRIDE', returnValue: 'PREVIOUS' }
+  );
+  const previous = replaced?.value;
+
+  if (!previous || !['waiting', 'overdue'].includes(previous.status)) {
+    // Someone acknowledged first, or the department was stood down, so put their record back.
+    // If the record had been deleted in the meantime, delete ours too.
+    if (previous) await kvs.set(key, previous);
+    else await kvs.delete(key);
+    return { saved: false, previous };
+  }
+
+  // The 5-minute check marked it overdue after it was read, so keep its "escalated at" time
+  if (previous.escalatedAt !== current.escalatedAt) {
+    await kvs.set(key, { ...previous, ...fields, status: 'acknowledged' });
+  }
+  return { saved: true };
+};
+
 // ----- Recovery tasks: { activationId, departmentId, ... } -----
 
 export const saveRecoveryTask = (recoveryTask) =>
