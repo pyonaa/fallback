@@ -58,7 +58,7 @@ export const findProcedures = async (systems, departmentId) => {
     systems.map(async (system) => {
       if (!(await getMapping(system.id, departmentId))) return null;
       const procedure = await getProcedure(departmentId, system.id);
-      return procedure && { ...procedure, title: procedure.title || system.name };
+      return procedure && { ...procedure, title: procedure.title || system.name, systemName: system.name };
     })
   );
   return procedures.filter(Boolean);

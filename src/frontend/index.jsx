@@ -130,6 +130,10 @@ const formatDate = (isoDate) => {
 
 const firstName = (person) => person.name.split(' ')[0];
 
+// "46 min", or "3 h 46 min" from 60 minutes on
+const formatMinutes = (minutes) =>
+  minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`;
+
 // Shows a department's status. Acknowledged ones show the time instead, in green.
 // overdueText says how late, e.g. "3 min late" (Lozenge shows it in capitals).
 const StatusLozenge = ({ department, overdueText }) => {
@@ -274,7 +278,7 @@ const Banner = ({ board, active, overdue, waiting, acknowledged }) => {
                     Since start
                   </Text>
                   <Heading as="span" size="large" color="color.text.inverse">
-                    {`${board.minutesSinceStart} min`}
+                    {formatMinutes(board.minutesSinceStart)}
                   </Heading>
                   <Text size="small" color="color.text.inverse">
                     {`${board.deadlinePassed ? 'Deadline passed at' : 'Deadline at'} ${board.deadlineTime}`}
@@ -316,11 +320,12 @@ const DepartmentCard = ({ department, minutesLate, isSelected, onView, ack, onAc
       <Stack space="space.100">
         <Inline spread="space-between" alignBlock="center" space="space.100">
           <Text weight="bold">{department.name}</Text>
-          <StatusLozenge department={department} overdueText={`${minutesLate} min late`} />
+          <StatusLozenge department={department} overdueText={`${formatMinutes(minutesLate)} late`} />
         </Inline>
         {result && <AckMessage result={result} />}
         {department.status === 'acknowledged' ? (
-          <Text size="small" color="color.text.subtle">
+          // "span" avoids the extra space Jira puts above a second paragraph
+          <Text as="span" size="small" color="color.text.subtle">
             {department.acknowledgedNote}
           </Text>
         ) : (
@@ -466,7 +471,7 @@ const SelectedDepartment = ({ department, minutesLate, ack, onAcknowledge }) => 
             <Heading as="h2" size="medium" color="color.text.inverse">
               {name}
             </Heading>
-            <StatusLozenge department={department} overdueText={`Overdue ${minutesLate} min`} />
+            <StatusLozenge department={department} overdueText={`Overdue ${formatMinutes(minutesLate)}`} />
           </Inline>
           {department.status !== 'acknowledged' && (
             <Stack space="space.050" alignInline="start">

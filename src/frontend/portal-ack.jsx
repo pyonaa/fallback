@@ -3,13 +3,12 @@
 // everyone else sees what is down. When nothing is active it shows nothing.
 // The data comes from src/resolvers/portal.js. It refreshes every 30 seconds.
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import ForgeReconciler, {
   Box,
   Heading,
+  Icon,
   Inline,
-  List,
-  ListItem,
   LoadingButton,
   Lozenge,
   SectionMessage,
@@ -27,11 +26,20 @@ const alertStyle = xcss({
   padding: 'space.200',
   borderRadius: 'radius.xxlarge', // about 16 px
 });
-const whiteCard = xcss({
+// The whole banner stops growing at 1280 px on wide screens, like the command board
+const contentStyle = xcss({ width: '100%', maxWidth: '1280px' });
+// Cards go in pairs, like the board's number tiles. "width: 0" with flexGrow shares a pair's
+// row out evenly; when the screen is too narrow for two 280 px cards (a phone), the second
+// card wraps onto its own line. A pair never holds more than two, so there are never three in a row.
+// 280 px (not 320) so one card still fits inside the navy alert on a 390 px phone.
+const cardColumn = { flexGrow: 1, width: '0', minWidth: '280px' };
+const whiteCardBase = {
   backgroundColor: 'elevation.surface',
   padding: 'space.200',
   borderRadius: 'radius.xlarge', // about 12 px
-});
+};
+const whiteCard = xcss(whiteCardBase);
+const departmentCard = xcss({ ...whiteCardBase, ...cardColumn });
 const pillBase = { paddingInline: 'space.100', paddingBlock: 'space.025', borderRadius: 'radius.full' };
 const drillPill = xcss({ ...pillBase, backgroundColor: 'color.background.discovery.bold' });
 const livePill = xcss({ ...pillBase, backgroundColor: 'elevation.surface' });
@@ -44,7 +52,22 @@ const procedureCard = xcss({
   borderStyle: 'solid',
   borderWidth: 'border.width',
   borderColor: 'color.border',
+  ...cardColumn,
 });
+// Round blue circle holding a step's number. The 4 px padding above and below the 16 px-tall
+// number fills the 24 px circle exactly, so the number sits in the middle from top to bottom.
+const stepNumber = xcss({
+  width: '24px',
+  height: '24px',
+  paddingBlock: 'space.050', // 4 px
+  flexShrink: 0, // keeps it round when the step text is long
+  borderRadius: 'radius.full',
+  backgroundColor: 'color.background.brand.bold',
+});
+// About 70 characters per line, so long steps stay easy to read on wide screens
+const stepText = xcss({ maxWidth: '560px' });
+// Thin line between steps
+const stepDivider = xcss({ height: '1px', backgroundColor: 'color.border' });
 const leadBox = xcss({
   backgroundColor: 'color.background.accent.blue.subtlest',
   padding: 'space.150',
@@ -67,6 +90,16 @@ const formatDate = (isoDate) => {
 // "46 min", or "3 h 46 min" from 60 minutes on (same as the command board)
 const formatMinutes = (minutes) =>
   minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`;
+
+// Splits a list into groups of two: [a, b, c] becomes [[a, b], [c]]
+const inPairs = (items) => {
+  const pairs = [];
+  for (let i = 0; i < items.length; i += 2) pairs.push(items.slice(i, i + 2));
+  return pairs;
+};
+
+// Cards that need action come first: overdue, then waiting, then acknowledged
+const STATUS_ORDER = { overdue: 0, waiting: 1, acknowledged: 2 };
 
 // " (ext 3301)", or nothing if no extension is saved
 const extensionText = (person) => (person.extension ? ` (ext ${person.extension})` : '');
@@ -94,7 +127,11 @@ const LeadBox = ({ lead }) =>
   lead && (
     <Box xcss={leadBox}>
       <Stack space="space.050">
-        <Text size="small">Questions? Call the incident lead</Text>
+        {/* label="" tells screen readers to skip the icon, because the text already says it */}
+        <Inline space="space.100" alignBlock="center">
+          <Icon glyph="phone" label="" size="small" />
+          <Text size="small">Questions? Call the incident lead</Text>
+        </Inline>
         <Text weight="bold">{`${lead.name}${lead.extension ? ` · ext ${lead.extension}` : ''}`}</Text>
       </Stack>
     </Box>
@@ -104,16 +141,13 @@ const LeadBox = ({ lead }) =>
 // "ack" remembers the last Acknowledge press: { departmentId, state, text }.
 // state is 'saving', 'failed' (couldn't save), 'refused' (not allowed) or 'beaten' (someone was first).
 
-const AcknowledgedText = ({ department, banner }) => {
-  const { name, acknowledgedBy, acknowledgedHow, acknowledgedTime } = department;
-  const { systemNames, systemCount } = banner.activation;
-  const keepUsing = `Keep using paper until Fallback says ${systemNames} ${pick(systemCount, 'is', 'are')} back.`;
+// One short line saying who acknowledged, when and how
+const AcknowledgedText = ({ department }) => {
+  const { acknowledgedBy, acknowledgedHow, acknowledgedTime } = department;
   let text = `${acknowledgedBy} acknowledged at ${acknowledgedTime}.`; // agent or in advance
   if (acknowledgedHow === 'portal') text = `${acknowledgedBy} acknowledged at ${acknowledgedTime} from the portal.`;
-  if (acknowledgedHow === 'board') {
-    text = `${name}'s acknowledgement was recorded on the board at ${acknowledgedTime} for ${acknowledgedBy}.`;
-  }
-  return <Text>{`${text} ${keepUsing}`}</Text>;
+  if (acknowledgedHow === 'board') text = `Recorded on the board at ${acknowledgedTime} for ${acknowledgedBy}.`;
+  return <Text>{text}</Text>;
 };
 
 // isOneOfSeveral: this person has more than one department, so buttons say which one
@@ -132,7 +166,7 @@ const YourDepartment = ({ department, banner, ack, onAcknowledge, isOneOfSeveral
     lozenge = <Lozenge appearance="removed">Overdue</Lozenge>;
     heading = `${name}: overdue, please acknowledge now`;
     if (role === 'backup') {
-      heading = 'Overdue: backup coordinator, please acknowledge';
+      heading = `${name}: overdue, backup coordinator please acknowledge`;
       buttonText = `Acknowledge for ${name}`;
     }
   }
@@ -142,7 +176,7 @@ const YourDepartment = ({ department, banner, ack, onAcknowledge, isOneOfSeveral
   }
 
   return (
-    <Box xcss={whiteCard}>
+    <Box xcss={departmentCard}>
       <Stack space="space.150">
         <Inline spread="space-between" alignBlock="center" space="space.100">
           <Text size="small" color="color.text.subtle">{`Your department · ${name}`}</Text>
@@ -151,7 +185,7 @@ const YourDepartment = ({ department, banner, ack, onAcknowledge, isOneOfSeveral
         <Heading as="h3" size="small">
           {heading}
         </Heading>
-        {status === 'acknowledged' && <AcknowledgedText department={department} banner={banner} />}
+        {status === 'acknowledged' && <AcknowledgedText department={department} />}
         {status === 'overdue' && role === 'backup' && (
           <Text>{`${coordinator.name}${extensionText(coordinator)} hasn't acknowledged. You're ${name}'s backup.`}</Text>
         )}
@@ -198,28 +232,50 @@ const YourDepartment = ({ department, banner, ack, onAcknowledge, isOneOfSeveral
 const ProcedureCard = ({ department, lead }) => (
   <Box xcss={procedureCard}>
     <Stack space="space.200">
-      <Heading as="h3" size="small">
-        {`${department.name}: your paper procedure`}
-      </Heading>
+      {/* label="" tells screen readers to skip the icon, because the title already says it */}
+      <Inline space="space.100" alignBlock="center">
+        <Icon glyph="page" label="" />
+        <Heading as="h3" size="small">
+          {`${department.name}: your paper procedure`}
+        </Heading>
+      </Inline>
       {department.procedures.length === 0 && <Text>{`No approved procedure found for ${department.name}.`}</Text>}
       {department.procedures.map((procedure) => (
         <Stack key={procedure.systemId} space="space.100">
           <Text weight="bold">
-            {`${procedure.title} · ${procedure.version} · approved ${formatDate(procedure.approvedOn)} by ${procedure.approvedBy}`}
+            {`For ${procedure.systemName} · ${procedure.version} · approved ${formatDate(procedure.approvedOn)} by ${procedure.approvedBy}`}
           </Text>
-          {/* maxWidth="100%" lets the label use the card's full width instead of the usual 200 px */}
-          {procedure.label && (
-            <Inline>
+          {/* SAMPLE label first, then the step count, on one row.
+              maxWidth="100%" lets the label use the card's full width instead of the usual 200 px. */}
+          <Inline space="space.100" alignBlock="center" shouldWrap>
+            {procedure.label && (
               <Lozenge isBold maxWidth="100%">
                 {procedure.label}
               </Lozenge>
-            </Inline>
-          )}
-          <List type="ordered">
+            )}
+            <Chip>{`${procedure.steps.length} ${pick(procedure.steps.length, 'step', 'steps')}`}</Chip>
+          </Inline>
+          {/* Each step: a numbered circle, then the step text, with a thin line between steps */}
+          <Stack space="space.100">
             {procedure.steps.map((step, index) => (
-              <ListItem key={index}>{step}</ListItem>
+              <Stack key={index} space="space.100">
+                {index > 0 && <Box xcss={stepDivider} />}
+                <Inline space="space.100" alignBlock="start">
+                  <Box xcss={stepNumber}>
+                    {/* "span" avoids the extra space Jira puts above a paragraph */}
+                    <Inline alignInline="center" alignBlock="center">
+                      <Text as="span" size="small" weight="bold" color="color.text.inverse">
+                        {String(index + 1)}
+                      </Text>
+                    </Inline>
+                  </Box>
+                  <Box xcss={stepText}>
+                    <Text>{step}</Text>
+                  </Box>
+                </Inline>
+              </Stack>
             ))}
-          </List>
+          </Stack>
         </Stack>
       ))}
       <LeadBox lead={lead} />
@@ -246,6 +302,9 @@ const WhatThisMeans = ({ banner }) => (
 const App = () => {
   const [banner, setBanner] = useState(null); // the last data that loaded, or null
   const [ack, setAck] = useState(null); // the last Acknowledge press and its result
+  // Department IDs in the order their cards are shown. A "ref" is remembered between
+  // refreshes without redrawing the page. It starts empty and is filled in below.
+  const cardOrder = useRef([]);
 
   // "invoke" calls getPortalBanner in src/resolvers/portal.js.
   // If a refresh fails, the last good data stays on screen.
@@ -292,38 +351,69 @@ const App = () => {
   if (activation.type === 'drill') subtitle = `Drill started ${activation.startedTime} · ${switching}`;
   else if (activation.incidentKey) subtitle = `Incident ${activation.incidentKey} · since ${activation.startedTime} · ${switching}`;
 
+  // Cards keep their places, so nothing jumps under someone's thumb after they acknowledge.
+  // On the first load every department is new, so they're sorted: overdue, waiting, acknowledged.
+  // After that, departments already shown stay put; one that newly appears goes at the end.
+  const currentIds = myDepartments.map((department) => department.id);
+  const keptIds = cardOrder.current.filter((id) => currentIds.includes(id));
+  const newIds = myDepartments
+    .filter((department) => !keptIds.includes(department.id))
+    .sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status])
+    .map((department) => department.id);
+  cardOrder.current = [...keptIds, ...newIds];
+  const sortedDepartments = cardOrder.current.map((id) => myDepartments.find((department) => department.id === id));
+  const anyAcknowledged = myDepartments.some((department) => department.status === 'acknowledged');
+
   return (
-    <Stack space="space.200">
-      <Box xcss={alertStyle}>
+    <Stack alignInline="center">
+      <Box xcss={contentStyle}>
         <Stack space="space.200">
-          <Inline space="space.100" alignBlock="center">
-            <StateBadge isDrill={activation.type === 'drill'} />
-            <Text weight="bold" color="color.text.inverse">
-              Fallback
-            </Text>
-          </Inline>
-          <Stack space="space.050">
-            <Heading as="h2" size="medium" color="color.text.inverse">
-              {`${activation.systemNames} ${pick(activation.systemCount, 'is', 'are')} down`}
-            </Heading>
-            <Text color="color.text.inverse">{subtitle}</Text>
-          </Stack>
-          {myDepartments.length === 0 && <WhatThisMeans banner={banner} />}
-          {myDepartments.map((department) => (
-            <YourDepartment
-              key={department.id}
-              department={department}
-              banner={banner}
-              ack={ack}
-              onAcknowledge={acknowledge}
-              isOneOfSeveral={myDepartments.length > 1}
-            />
+          <Box xcss={alertStyle}>
+            <Stack space="space.200">
+              <Inline space="space.100" alignBlock="center">
+                <StateBadge isDrill={activation.type === 'drill'} />
+                <Text weight="bold" color="color.text.inverse">
+                  Fallback
+                </Text>
+              </Inline>
+              <Stack space="space.050">
+                <Heading as="h2" size="medium" color="color.text.inverse">
+                  {`${activation.systemNames} ${pick(activation.systemCount, 'is', 'are')} down`}
+                </Heading>
+                <Text color="color.text.inverse">{subtitle}</Text>
+                {anyAcknowledged && (
+                  <Text color="color.text.inverse">
+                    {`Keep using paper until Fallback says ${activation.systemNames} ${pick(activation.systemCount, 'is', 'are')} back.`}
+                  </Text>
+                )}
+              </Stack>
+              {myDepartments.length === 0 && <WhatThisMeans banner={banner} />}
+              {/* Two cards per row; "stretch" makes the two the same height */}
+              {inPairs(sortedDepartments).map((pair) => (
+                <Inline key={pair[0].id} space="space.200" alignBlock="stretch" shouldWrap>
+                  {pair.map((department) => (
+                    <YourDepartment
+                      key={department.id}
+                      department={department}
+                      banner={banner}
+                      ack={ack}
+                      onAcknowledge={acknowledge}
+                      isOneOfSeveral={myDepartments.length > 1}
+                    />
+                  ))}
+                </Inline>
+              ))}
+            </Stack>
+          </Box>
+          {inPairs(sortedDepartments).map((pair) => (
+            <Inline key={pair[0].id} space="space.200" alignBlock="stretch" shouldWrap>
+              {pair.map((department) => (
+                <ProcedureCard key={department.id} department={department} lead={banner.incidentLead} />
+              ))}
+            </Inline>
           ))}
         </Stack>
       </Box>
-      {myDepartments.map((department) => (
-        <ProcedureCard key={department.id} department={department} lead={banner.incidentLead} />
-      ))}
     </Stack>
   );
 };
