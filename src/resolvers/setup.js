@@ -31,7 +31,7 @@ const resolver = new Resolver();
 
 // Asks Jira whether the person using the page has the "Administer Jira" permission.
 // .asUser() makes Jira answer about that person, not about the app.
-const isJiraAdmin = async () => {
+export const isJiraAdmin = async () => {
   const response = await api
     .asUser()
     .requestJira(route`/rest/api/3/mypermissions?permissions=ADMINISTER`);
