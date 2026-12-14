@@ -37,7 +37,7 @@ Forge Key-Value Store (`@forge/kvs`, needs the `storage:app` scope). Each record
 | Settings | `settings` | ackDeadlineMinutes (acknowledgement deadline in minutes), backEntryDeadlineHours (back-entry deadline in hours), procedureReviewMonths (procedure review period in months, used by Close the Gaps #53 to flag outdated procedures), timeZone (hospital time zone, e.g. `Asia/Manila`), improvementOwner (a licensed Jira user: `{ accountId, name }`, or null if not chosen yet), improvementProjectId and improvementIssueTypeId (Jira project and issue type IDs for improvement tasks, empty if not chosen yet) |
 | Phone tree | `phonetree` | name, role, work extension, order |
 | Activation | `act:<incidentKey>` (unplanned, e.g. `act:INC-12`), `act:plan-<n>` (planned), `act:drill-<n>` (drill) | type (unplanned, planned, drill), systemIds (a list, because one incident can affect several systems), incident key (none for drills), scheduled start, scheduled end (planned only: its end time starts recovery), started at, ended at, status (scheduled, active, recovering, closed) |
-| Acknowledgement | `ack:<activationId>:<deptId>` (e.g. `ack:INC-12:emergency`) | status (waiting, acknowledged, overdue, stood down; stood-down departments are left out of escalation and recovery), acknowledged at, by whom (name), how (portal, board, agent, in advance), escalated at |
+| Acknowledgement | `ack:<activationId>:<deptId>` (e.g. `ack:INC-12:emergency`) | `status` (`waiting`, `acknowledged`, `overdue`, `stood down`; stood-down departments are left out of escalation and recovery), `acknowledgedAt` (time), `acknowledgedBy` (display name), `acknowledgedHow` (`'portal'` \| `'board'` \| `'advance'` \| `'agent'`), `recordedByAccountId` (account ID of the Jira user who pressed Acknowledge), `escalatedAt`. Acknowledging sets `status` to `acknowledged` and keeps `escalatedAt`. |
 | Recovery task | `rec:<activationId>:<deptId>` (e.g. `rec:INC-12:emergency`) | forms total, forms entered, deadline, done at |
 | Finding | `find:<activationId>:<n>` (e.g. `find:INC-12:1`) | type, department, short text, Jira task key once created |
 
@@ -73,7 +73,7 @@ A department mapped to more than one affected system gets one acknowledgement pe
 - From the portal header (coordinator's phone), the command board (incident team, for a department that phoned in), or Downtime Coach.
 - Before writing, read the acknowledgement key with `get` (a direct read is always up to date; a query may not be). Only the first acknowledgement counts: the first write wins, and a later one doesn't overwrite it.
 - Save who, when and how.
-- Known limit: two acknowledgements in the same instant can both pass the check. Either is valid for that department. Forge storage can write only if the key doesn't exist (`keyPolicy: 'FAIL_IF_EXISTS'`, checked in #22 and used to create activations), but that doesn't help here, because the acknowledgement record already exists as "waiting".
+- Two presses at the same instant: the save gets back the record it replaced (like `markOverdue`), and if that was already acknowledged it puts it back, so exactly one press is told it succeeded and the other gets "just before you". Known limit: if the 5-minute check runs at that same moment, the record still ends up correct, but the second person can be told it succeeded.
 
 **Escalate (every 5 minutes)**
 1. Start any scheduled activations whose start time has passed.

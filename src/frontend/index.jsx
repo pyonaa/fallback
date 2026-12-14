@@ -11,6 +11,7 @@ import ForgeReconciler, {
   Inline,
   List,
   ListItem,
+  LoadingButton,
   Lozenge,
   SectionMessage,
   Spinner,
@@ -290,9 +291,26 @@ const Banner = ({ board, active, overdue, waiting, acknowledged }) => {
 
 // ----- Status lanes and department cards -----
 
+// ----- Acknowledge results -----
+// "ack" remembers the last Acknowledge press: { departmentId, from ('card' or 'strip'), state, text }.
+// state is 'saving', 'failed' (couldn't save), 'refused' (not allowed) or 'beaten' (someone was first).
+
+const isSavingFor = (ack, departmentId) => ack?.state === 'saving' && ack.departmentId === departmentId;
+
+// The result to show for this department in this place, if any
+const resultFor = (ack, departmentId, from) =>
+  ack && ack.state !== 'saving' && ack.departmentId === departmentId && ack.from === from ? ack : null;
+
+const AckMessage = ({ result }) => (
+  <SectionMessage appearance={result.state === 'beaten' ? 'information' : 'error'}>
+    <Text>{result.text}</Text>
+  </SectionMessage>
+);
+
 // Cards aren't clickable: only their buttons do something
-const DepartmentCard = ({ department, minutesLate, isSelected, onView }) => {
+const DepartmentCard = ({ department, minutesLate, isSelected, onView, ack, onAcknowledge }) => {
   const { coordinator } = department;
+  const result = resultFor(ack, department.id, 'card');
   return (
     <Box xcss={isSelected ? selectedDepartmentCard : departmentCard}>
       <Stack space="space.100">
@@ -300,6 +318,7 @@ const DepartmentCard = ({ department, minutesLate, isSelected, onView }) => {
           <Text weight="bold">{department.name}</Text>
           <StatusLozenge department={department} overdueText={`${minutesLate} min late`} />
         </Inline>
+        {result && <AckMessage result={result} />}
         {department.status === 'acknowledged' ? (
           <Text size="small" color="color.text.subtle">
             {department.acknowledgedNote}
@@ -324,8 +343,13 @@ const DepartmentCard = ({ department, minutesLate, isSelected, onView }) => {
               )}
             </Inline>
             <Inline space="space.100" shouldWrap>
-              {/* Saving an acknowledgement is task #28 */}
-              <Button>Acknowledge</Button>
+              {/* While saving it shows a spinner and can't be pressed again */}
+              <LoadingButton
+                isLoading={isSavingFor(ack, department.id)}
+                onClick={() => onAcknowledge(department.id, 'card')}
+              >
+                {result?.state === 'failed' ? 'Try again' : 'Acknowledge'}
+              </LoadingButton>
               <Button appearance="subtle" onClick={onView}>
                 View procedure
               </Button>
@@ -339,7 +363,18 @@ const DepartmentCard = ({ department, minutesLate, isSelected, onView }) => {
 
 // badgeAppearance gives each lane its colour (red, blue or green) on the count badge.
 // emptyDetail (optional) adds a small line under a bold emptyText.
-const Lane = ({ title, badgeAppearance, departments, emptyText, emptyDetail, minutesLate, selectedId, onView }) => (
+const Lane = ({
+  title,
+  badgeAppearance,
+  departments,
+  emptyText,
+  emptyDetail,
+  minutesLate,
+  selectedId,
+  onView,
+  ack,
+  onAcknowledge,
+}) => (
   <Box xcss={laneStyle}>
     <Stack space="space.150">
       <Inline space="space.100" alignBlock="center">
@@ -373,6 +408,8 @@ const Lane = ({ title, badgeAppearance, departments, emptyText, emptyDetail, min
           minutesLate={minutesLate}
           isSelected={department.id === selectedId}
           onView={() => onView(department.id)}
+          ack={ack}
+          onAcknowledge={onAcknowledge}
         />
       ))}
     </Stack>
@@ -415,9 +452,10 @@ const Procedure = ({ procedure }) => (
   </Stack>
 );
 
-const SelectedDepartment = ({ department, minutesLate }) => {
+const SelectedDepartment = ({ department, minutesLate, ack, onAcknowledge }) => {
   const { name, coordinator, backup, escalatedTime, procedures } = department;
   const helper = `${firstName(coordinator)}${backup ? ` or ${firstName(backup)}` : ''} phoned in? Record it for them.`;
+  const result = resultFor(ack, department.id, 'strip');
 
   return (
     <Box xcss={selectedCardStyle}>
@@ -432,8 +470,14 @@ const SelectedDepartment = ({ department, minutesLate }) => {
           </Inline>
           {department.status !== 'acknowledged' && (
             <Stack space="space.050" alignInline="start">
-              {/* Saving an acknowledgement is task #28 */}
-              <Button appearance="primary">{`Acknowledge for ${name}`}</Button>
+              {/* While saving it shows a spinner and can't be pressed again */}
+              <LoadingButton
+                appearance="primary"
+                isLoading={isSavingFor(ack, department.id)}
+                onClick={() => onAcknowledge(department.id, 'strip')}
+              >
+                {result?.state === 'failed' ? 'Try again' : `Acknowledge for ${name}`}
+              </LoadingButton>
               <Text size="small" color="color.text.inverse">
                 {helper}
               </Text>
@@ -442,28 +486,31 @@ const SelectedDepartment = ({ department, minutesLate }) => {
         </Inline>
       </Box>
       <Box xcss={selectedBody}>
-        <Inline space="space.300" shouldWrap>
-          <Box xcss={contactColumn}>
-            <Stack space="space.150">
-              <ContactTile label="Coordinator" person={coordinator} />
-              {backup ? (
-                <ContactTile label={escalatedTime ? `Backup · asked ${escalatedTime}` : 'Backup'} person={backup} />
-              ) : (
-                <Box xcss={contactTile}>
-                  <Text>No backup</Text>
-                </Box>
-              )}
-            </Stack>
-          </Box>
-          <Box xcss={procedureColumn}>
-            <Stack space="space.300">
-              {procedures.length === 0 && <Text>No approved procedure found for this department.</Text>}
-              {procedures.map((procedure) => (
-                <Procedure key={procedure.systemId} procedure={procedure} />
-              ))}
-            </Stack>
-          </Box>
-        </Inline>
+        <Stack space="space.300">
+          {result && <AckMessage result={result} />}
+          <Inline space="space.300" shouldWrap>
+            <Box xcss={contactColumn}>
+              <Stack space="space.150">
+                <ContactTile label="Coordinator" person={coordinator} />
+                {backup ? (
+                  <ContactTile label={escalatedTime ? `Backup · asked ${escalatedTime}` : 'Backup'} person={backup} />
+                ) : (
+                  <Box xcss={contactTile}>
+                    <Text>No backup</Text>
+                  </Box>
+                )}
+              </Stack>
+            </Box>
+            <Box xcss={procedureColumn}>
+              <Stack space="space.300">
+                {procedures.length === 0 && <Text>No approved procedure found for this department.</Text>}
+                {procedures.map((procedure) => (
+                  <Procedure key={procedure.systemId} procedure={procedure} />
+                ))}
+              </Stack>
+            </Box>
+          </Inline>
+        </Stack>
       </Box>
     </Box>
   );
@@ -530,6 +577,7 @@ const App = () => {
   const [failed, setFailed] = useState(false); // true when the last load didn't work
   const [isAdmin, setIsAdmin] = useState(false); // hides admin buttons until Jira says yes
   const [chosenId, setChosenId] = useState(null); // the department picked with "View procedure"
+  const [ack, setAck] = useState(null); // the last Acknowledge press and its result (see isSavingFor)
 
   // Asked once when the page opens, not on every refresh.
   // If Jira can't answer, the admin buttons stay hidden but the board still works.
@@ -565,6 +613,35 @@ const App = () => {
     setFailed(false);
     setBoard(null); // shows the spinner while it loads
     load();
+  };
+
+  // Records an acknowledgement for a department that phoned in.
+  // from is where it was pressed ('card' or 'strip'), so the result shows there.
+  const acknowledge = async (departmentId, from) => {
+    setChosenId(departmentId); // keeps it selected, so its result stays in view after the reload
+    setAck({ departmentId, from, state: 'saving' });
+    try {
+      // "invoke" calls acknowledge in src/resolvers/index.js
+      const result = await invoke('acknowledge', { activationId: board.activation.id, departmentId });
+      // Reload first, so the button only comes back once the board shows the new state
+      await load();
+      if (result.error) {
+        setAck({ departmentId, from, state: 'refused', text: result.error });
+      } else if (result.alreadyAcknowledged) {
+        const { by, time } = result.alreadyAcknowledged;
+        setAck({ departmentId, from, state: 'beaten', text: `${by} acknowledged at ${time}, just before you.` });
+      } else {
+        setAck(null);
+      }
+    } catch (error) {
+      console.error("Couldn't save the acknowledgement:", error);
+      setAck({
+        departmentId,
+        from,
+        state: 'failed',
+        text: "Couldn't save the acknowledgement. Check your connection and try again.",
+      });
+    }
   };
 
   // The full error is only for the very first load. Later failures keep the last good board.
@@ -638,6 +715,8 @@ const App = () => {
           minutesLate={minutesLate}
           selectedId={selected?.id}
           onView={setChosenId}
+          ack={ack}
+          onAcknowledge={acknowledge}
         />
         <Lane
           title="Waiting"
@@ -648,6 +727,8 @@ const App = () => {
           minutesLate={minutesLate}
           selectedId={selected?.id}
           onView={setChosenId}
+          ack={ack}
+          onAcknowledge={acknowledge}
         />
         <Lane
           title="Acknowledged"
@@ -657,11 +738,20 @@ const App = () => {
           minutesLate={minutesLate}
           selectedId={selected?.id}
           onView={setChosenId}
+          ack={ack}
+          onAcknowledge={acknowledge}
         />
       </Inline>
       {/* "stretch" keeps both cards the same height. On a phone the selected department comes first. */}
       <Inline space="space.200" alignBlock="stretch" shouldWrap>
-        {selected && <SelectedDepartment department={selected} minutesLate={minutesLate} />}
+        {selected && (
+          <SelectedDepartment
+            department={selected}
+            minutesLate={minutesLate}
+            ack={ack}
+            onAcknowledge={acknowledge}
+          />
+        )}
         <Box xcss={logCardStyle}>
           <ActivityLog events={board.events} />
         </Box>
