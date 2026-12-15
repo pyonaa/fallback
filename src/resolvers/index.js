@@ -2,6 +2,9 @@ import Resolver from '@forge/resolver';
 import api, { route } from '@forge/api';
 import {
   acknowledgeDepartment,
+  createActivation,
+  deleteAcknowledgement,
+  deleteActivation,
   getAcknowledgement,
   getActivation,
   getDepartment,
@@ -11,6 +14,12 @@ import {
   getSystem,
   listAcknowledgements,
   listActivations,
+  listDepartments,
+  listMappings,
+  listSystems,
+  saveAcknowledgement,
+  saveActivation,
+  updateActivationIfStatus,
 } from '../storage';
 import demoHospital from '../demo/demo-hospital.json';
 import { isJiraAdmin } from './setup';
@@ -40,10 +49,11 @@ export const joinNames = (names) =>
   names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 
 // The downtime or drill that started most recently. Scheduled, recovering and closed ones are left out.
+// An active incident always comes first, so a planned downtime that starts during one doesn't hide it.
 export const newestActive = (activations) =>
   activations
     .filter((item) => item.status === 'active')
-    .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
+    .sort((a, b) => Boolean(b.incidentKey) - Boolean(a.incidentKey) || b.startedAt.localeCompare(a.startedAt))[0];
 
 // The affected systems. A system deleted since then shows its ID as its name.
 export const loadSystems = (activation) =>
@@ -126,6 +136,38 @@ const buildEvents = (activation, systemNames, departments) => {
   return events.sort((a, b) => b.at.localeCompare(a.at));
 };
 
+// "Sun 20 Dec" on the hospital's clock
+const formatShortDate = (isoTime, timeZone) =>
+  new Date(isoTime).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone });
+
+// "Sun 20 Dec, 01:00 to 03:00", or "Sun 20 Dec, 23:00 to Mon 21 Dec, 02:00" when it ends on another day
+const formatTimeRange = (startIso, endIso, timeZone) => {
+  const startDay = formatShortDate(startIso, timeZone);
+  const endDay = formatShortDate(endIso, timeZone);
+  const endTime = formatClockTime(endIso, timeZone);
+  return `${startDay}, ${formatClockTime(startIso, timeZone)} to ${endDay === startDay ? endTime : `${endDay}, ${endTime}`}`;
+};
+
+// Scheduled planned downtimes, soonest first, for the "Upcoming planned downtime" card (task #30).
+// One stuck as "cancelling" is listed too, so an admin can press Cancel again. "saving" ones never are.
+const listUpcoming = (activations, timeZone) =>
+  Promise.all(
+    activations
+      .filter((item) => item.type === 'planned' && ['scheduled', 'cancelling'].includes(item.status))
+      .sort((a, b) => a.scheduledStart.localeCompare(b.scheduledStart))
+      .map(async (plan) => {
+        const acknowledgements = await listAcknowledgements(plan.id);
+        return {
+          id: plan.id,
+          name: plan.name,
+          whenText: formatTimeRange(plan.scheduledStart, plan.scheduledEnd, timeZone),
+          departmentCount: plan.departmentIds.length,
+          acknowledgedCount: acknowledgements.filter((item) => item.status === 'acknowledged').length,
+          isCancelling: plan.status === 'cancelling',
+        };
+      })
+  );
+
 // Everything the command board shows, for the downtime or drill that started most recently.
 // Scheduled (not started yet), recovering and closed ones are left out.
 // Asked once when the board opens. It only decides whether Start drill and Schedule downtime show;
@@ -147,7 +189,7 @@ resolver.define('getCommandBoard', async () => {
     // No drill can start while a downtime is active or still in recovery.
     // A scheduled planned downtime doesn't block it (to revisit in task #30).
     const anythingRunning = activations.some((item) => ['active', 'recovering'].includes(item.status));
-    return { activation: null, anythingRunning, loadedTime };
+    return { activation: null, anythingRunning, loadedTime, upcoming: await listUpcoming(activations, timeZone) };
   }
 
   const startedAt = Date.parse(activation.startedAt);
@@ -289,5 +331,241 @@ resolver.define('acknowledge', ({ payload, context }) =>
       (await canAcknowledge(activation, department, context.accountId)) ? department.coordinator.name : null,
   })
 );
+
+// ----- Planned downtime (task #30) -----
+// Only Jira admins may schedule or cancel (docs/ARCHITECTURE.md, section 7).
+// The check happens here in the backend, because hiding a button on screen is not enough.
+
+const ADMIN_ONLY = 'Only Jira admins can schedule or cancel planned downtime.';
+
+// "21:50, Sat 12 Dec" on the hospital's clock
+const formatDayAndTime = (isoTime, timeZone) =>
+  `${formatClockTime(isoTime, timeZone)}, ${formatShortDate(isoTime, timeZone)}`;
+
+// Turns a date ("2026-12-20") and time ("14:07") on the hospital's clock into a UTC time,
+// like "2026-12-20T06:07:00.000Z". Uses only what is built into Node, no extra package.
+// Returns null if it isn't a real date and time, or if that time doesn't exist in the
+// time zone (the hour that is skipped when clocks go forward for summer time).
+const hospitalTimeToUtc = (date, time, timeZone) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) return null;
+  const [year, month, day] = date.split('-').map(Number);
+  const [hour, minute] = time.split(':').map(Number);
+  // The same clock reading, as if the hospital were on UTC
+  const asIfUtc = Date.UTC(year, month - 1, day, hour, minute);
+  // Catches dates and times that don't exist, like 31 Feb or 24:00
+  if (new Date(asIfUtc).toISOString().slice(0, 16) !== `${date}T${time}`) return null;
+
+  // How far the hospital's clock is ahead of UTC at a given moment, in milliseconds.
+  // hourCycle 'h23' makes midnight "00", not "24".
+  const hospitalClock = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  const offsetAt = (moment) => {
+    const parts = Object.fromEntries(
+      hospitalClock.formatToParts(moment).map(({ type, value }) => [type, value])
+    );
+    return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute) - moment;
+  };
+
+  // Worked out twice, because the offset can change on the day the clocks change
+  let moment = asIfUtc - offsetAt(asIfUtc);
+  moment = asIfUtc - offsetAt(moment);
+  // If the hospital's clock doesn't show the time asked for, that time doesn't exist there
+  if (moment + offsetAt(moment) !== asIfUtc) return null;
+  return new Date(moment).toISOString();
+};
+
+// Waits for every promise to finish, even if some fail, then throws the first failure.
+// Unlike Promise.all, nothing is still running in the background when the error comes back.
+const waitForAll = async (promises) => {
+  const failed = (await Promise.allSettled(promises)).find((result) => result.status === 'rejected');
+  if (failed) throw failed.reason;
+};
+
+// Deletes a planned downtime: its acknowledgements first, the activation last.
+// While the activation is still there, its plan number isn't used again,
+// so a new plan can never pick up an old acknowledgement.
+// If a delete fails, it stops with an error, and running it again deletes what is left.
+const removePlan = async (activation) => {
+  await waitForAll(
+    activation.departmentIds.map((departmentId) => deleteAcknowledgement(activation.id, departmentId))
+  );
+  await deleteActivation(activation.id);
+};
+
+// What the Schedule downtime form needs: the hospital's time zone, and each system with the
+// departments mapped to it, so the form can list who will be reached before saving.
+// Only names and work extensions are sent, never account IDs.
+resolver.define('getScheduleOptions', async () => {
+  if (!(await isJiraAdmin())) return { error: ADMIN_ONLY };
+  const { timeZone } = (await getSettings()) ?? demoHospital.settings;
+  const [systems, mappings, departments] = await Promise.all([
+    listSystems(),
+    listMappings(),
+    listDepartments(),
+  ]);
+  const byName = (a, b) => a.name.localeCompare(b.name);
+
+  return {
+    timeZone,
+    systems: systems
+      .map((system) => ({
+        id: system.id,
+        name: system.name,
+        departments: mappings
+          .filter((mapping) => mapping.systemId === system.id)
+          .map((mapping) => departments.find((department) => department.id === mapping.departmentId))
+          .filter(Boolean) // skips a mapping whose department was deleted
+          .map(({ id, name, coordinator }) => ({
+            id,
+            name,
+            coordinator: coordinator ? { name: coordinator.name, extension: coordinator.extension } : null,
+          }))
+          .sort(byName),
+      }))
+      .sort(byName),
+  };
+});
+
+// Saves a planned downtime as "scheduled", with one "waiting" acknowledgement per mapped department.
+// payload: { name (optional), systemIds, start: { date, time }, end: { date, time } }
+// Dates look like "2026-12-20" and times like "14:07", on the hospital's clock.
+// Returns { ok: true, id }, or { error, field } for something the admin can fix on the form
+// (field is 'name', 'systems', 'start' or 'end'), or { error } when they aren't allowed.
+resolver.define('scheduleDowntime', async ({ payload, context }) => {
+  if (!(await isJiraAdmin())) return { error: ADMIN_ONLY };
+  const { timeZone } = (await getSettings()) ?? demoHospital.settings;
+  const formatDay = (isoTime) => formatDayAndTime(isoTime, timeZone);
+
+  // A typed name is optional. Counted in characters, so an emoji counts as one.
+  const typedName = typeof payload?.name === 'string' ? payload.name.trim() : '';
+  if ([...typedName].length > 80) return { field: 'name', error: 'Keep the name to 80 characters or fewer.' };
+
+  // Systems: at least one, and each must still exist
+  const systemIds = [...new Set(Array.isArray(payload?.systemIds) ? payload.systemIds.map(String) : [])];
+  if (systemIds.length === 0) return { field: 'systems', error: 'Choose at least one system.' };
+  const systems = await Promise.all(systemIds.map((systemId) => getSystem(systemId)));
+  if (systems.some((system) => !system)) {
+    return { field: 'systems', error: 'One of the chosen systems no longer exists. Reload the page and try again.' };
+  }
+
+  // Times. Saved times are ISO text, which compares correctly as text.
+  const now = new Date().toISOString();
+  const scheduledStart = hospitalTimeToUtc(payload?.start?.date, payload?.start?.time, timeZone);
+  if (!scheduledStart) return { field: 'start', error: `Enter a valid start date and time (${timeZone}).` };
+  if (scheduledStart <= now) {
+    return { field: 'start', error: `Start must be in the future. It's now ${formatDay(now)}.` };
+  }
+  const scheduledEnd = hospitalTimeToUtc(payload?.end?.date, payload?.end?.time, timeZone);
+  if (!scheduledEnd) return { field: 'end', error: `Enter a valid end date and time (${timeZone}).` };
+  if (scheduledEnd <= scheduledStart) {
+    return { field: 'end', error: `End must be after the start (${formatDay(scheduledStart)}).` };
+  }
+
+  // A department mapped to two of the systems is listed once, so it acknowledges once.
+  // A mapping whose department was deleted is skipped, like on the form.
+  const [mappings, departments] = await Promise.all([listMappings(), listDepartments()]);
+  const departmentIds = [
+    ...new Set(
+      mappings.filter((mapping) => systemIds.includes(mapping.systemId)).map((mapping) => mapping.departmentId)
+    ),
+  ].filter((departmentId) => departments.some((department) => department.id === departmentId));
+  if (departmentIds.length === 0) {
+    return { field: 'systems', error: 'No departments are mapped to these systems, so there is nobody to reach.' };
+  }
+
+  // Scheduled downtimes may not overlap; one ending exactly when the next starts is fine.
+  // This also stops a second press of Save from saving the same downtime twice.
+  const activations = await listActivations();
+  const clash = activations.find(
+    (item) =>
+      item.status === 'scheduled' && item.scheduledStart < scheduledEnd && scheduledStart < item.scheduledEnd
+  );
+  if (clash) {
+    return {
+      field: 'start',
+      error: `This overlaps "${clash.name}" (${formatDay(clash.scheduledStart)} to ${formatDay(clash.scheduledEnd)}). Choose times that don't overlap it.`,
+    };
+  }
+
+  const activation = {
+    type: 'planned',
+    name: typedName || `${joinNames(systems.map((system) => system.name))} planned downtime`,
+    systemIds,
+    departmentIds,
+    scheduledStart,
+    scheduledEnd,
+    scheduledAt: now,
+    scheduledByAccountId: context.accountId,
+    // "saving" keeps it hidden from the board, the portal and the 5-minute check until it is complete
+    status: 'saving',
+  };
+
+  // Claims the next plan number first. If another save took it a moment ago, it tries the next one.
+  const usedNumbers = activations
+    .filter((item) => item.id.startsWith('plan-'))
+    .map((item) => Number(item.id.slice('plan-'.length)))
+    .filter(Number.isInteger);
+  const firstTry = Math.max(0, ...usedNumbers) + 1;
+  let id = null;
+  for (let tries = 0; tries < 10 && !id; tries += 1) {
+    const candidate = `plan-${firstTry + tries}`;
+    if (await createActivation({ id: candidate, ...activation })) id = candidate;
+  }
+  if (!id) throw new Error("Couldn't find a free plan number");
+
+  try {
+    // Saved over anything already under these keys: this plan number was just claimed,
+    // so anything found there could only be left over, never a real acknowledgement.
+    await waitForAll(
+      departmentIds.map((departmentId) =>
+        saveAcknowledgement({ activationId: id, departmentId, status: 'waiting' })
+      )
+    );
+    await saveActivation({ id, ...activation, status: 'scheduled' });
+  } catch (error) {
+    // Clean up in the same order as a cancel, so nothing is left for a later plan with this number
+    try {
+      await removePlan({ id, ...activation });
+    } catch (cleanupError) {
+      console.error(`${id}: couldn't clean up after a failed save:`, cleanupError);
+    }
+    throw error;
+  }
+  return { ok: true, id };
+});
+
+// Cancels a scheduled planned downtime and deletes its advance acknowledgements.
+// payload: { activationId }. Returns { ok: true } or { error }.
+// Safe to press again: if a cancel stopped halfway, this finishes it.
+resolver.define('cancelDowntime', async ({ payload }) => {
+  if (!(await isJiraAdmin())) return { error: ADMIN_ONLY };
+  const activationId = payload?.activationId;
+  let activation = activationId && (await getActivation(activationId));
+  if (!activation) return { ok: true }; // already cancelled
+  if (activation.type !== 'planned') return { error: 'Only a planned downtime can be cancelled.' };
+
+  // "cancelling" stops the 5-minute check from starting it and stops new acknowledgements.
+  // If the check starts it at this same moment, only one of the two wins.
+  if (
+    activation.status === 'scheduled' &&
+    !(await updateActivationIfStatus(activation, 'scheduled', { status: 'cancelling' }))
+  ) {
+    activation = await getActivation(activationId); // see who won
+    if (!activation) return { ok: true };
+  }
+  if (!['scheduled', 'cancelling'].includes(activation.status)) {
+    return { error: "This downtime has already started, so it can't be cancelled." };
+  }
+
+  await removePlan(activation);
+  return { ok: true };
+});
 
 export const handler = resolver.getDefinitions();
