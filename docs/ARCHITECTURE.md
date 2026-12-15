@@ -24,6 +24,7 @@ Forge Key-Value Store (`@forge/kvs`, needs the `storage:app` scope). Each record
 - IDs must never contain `:`. Setup creates department and system IDs from names: lowercase the name, turn spaces into `-`, then keep only letters, numbers and `-`. Accents are removed first ("Café" becomes `cafe`). Runs of `-` become one `-`, and a `-` at the start or end is removed ("Lab  orders" becomes `lab-orders`, " -Lab- " becomes `lab`). If that ID already exists, add `-2`, `-3` and so on (e.g. "Ward 3B" becomes `ward-3b`).
   Known limit: two admins saving the same name at the same moment could both get the same ID.
 - Planned and drill activations use `plan-<n>` and `drill-<n>` as their ID (e.g. `act:drill-3`), so they can never clash with an incident key.
+  A new planned downtime takes the highest plan number in use plus 1. A cancelled plan's number can be used again, but only once the cancel has deleted all its acknowledgements and then the activation, so an old acknowledgement never shows up in a new plan.
 - Account IDs never go in keys: portal-only customer IDs contain `:`.
 
 **No patient data. Fallback stores only staff names and account IDs, work extensions, timestamps, counts, and hospital setup.** The phone tree holds work extensions or department desk phones only, never personal numbers. Free-text fields (such as procedure steps and a finding's short text) show the hint "No patient details".
@@ -36,8 +37,8 @@ Forge Key-Value Store (`@forge/kvs`, needs the `storage:app` scope). Each record
 | Mapping | `map:lab-orders:emergency` | which procedure that department follows when that system is down |
 | Settings | `settings` | ackDeadlineMinutes (acknowledgement deadline in minutes), backEntryDeadlineHours (back-entry deadline in hours), procedureReviewMonths (procedure review period in months, used by Close the Gaps #53 to flag outdated procedures), timeZone (hospital time zone, e.g. `Asia/Manila`), improvementOwner (a licensed Jira user: `{ accountId, name }`, or null if not chosen yet), improvementProjectId and improvementIssueTypeId (Jira project and issue type IDs for improvement tasks, empty if not chosen yet) |
 | Phone tree | `phonetree` | name, role, work extension, order |
-| Activation | `act:<incidentKey>` (unplanned, e.g. `act:INC-12`), `act:plan-<n>` (planned), `act:drill-<n>` (drill) | type (unplanned, planned, drill), systemIds (a list, because one incident can affect several systems), incident key (none for drills), scheduled start, scheduled end (planned only: its end time starts recovery), started at, ended at, status (scheduled, active, recovering, closed) |
-| Acknowledgement | `ack:<activationId>:<deptId>` (e.g. `ack:INC-12:emergency`) | `status` (`waiting`, `acknowledged`, `overdue`, `stood down`; stood-down departments are left out of escalation and recovery), `acknowledgedAt` (time), `acknowledgedBy` (display name), `acknowledgedHow` (`'portal'` \| `'board'` \| `'advance'` \| `'agent'`), `recordedByAccountId` (account ID of the Jira user who pressed Acknowledge), `escalatedAt`. Acknowledging sets `status` to `acknowledged` and keeps `escalatedAt`. |
+| Activation | `act:<incidentKey>` (unplanned, e.g. `act:INC-12`), `act:plan-<n>` (planned), `act:drill-<n>` (drill) | type (unplanned, planned, drill), systemIds (a list, because one incident can affect several systems), incident key (none for drills and planned downtimes), started at (planned: when the 5-minute check really started it), ended at, status (saving, scheduled, cancelling, active, recovering, closed; saving and cancelling are planned only and last only while a save or cancel is running). Planned only: `name`, `scheduledStart` and `scheduledEnd` (UTC; the end time starts recovery), `scheduledAt` (UTC, when the admin saved it), `scheduledByAccountId` (the admin who saved it), `departmentIds` (the departments it reaches, so a cancel deletes exactly their acknowledgements) |
+| Acknowledgement | `ack:<activationId>:<deptId>` (e.g. `ack:INC-12:emergency`) | `status` (`waiting`, `acknowledged`, `overdue`, `stood down`; stood-down departments are left out of escalation and recovery), `acknowledgedAt` (time), `acknowledgedBy` (display name), `acknowledgedHow` (`'portal'` \| `'board'` \| `'advance'` \| `'agent'`), `recordedByAccountId` (account ID of the Jira user who pressed Acknowledge), `advanceFrom` (`'portal'` \| `'board'`, only when `acknowledgedHow` is `'advance'`), `escalatedAt`. Acknowledging sets `status` to `acknowledged` and keeps `escalatedAt`. |
 | Recovery task | `rec:<activationId>:<deptId>` (e.g. `rec:INC-12:emergency`) | forms total, forms entered, deadline, done at |
 | Finding | `find:<activationId>:<n>` (e.g. `find:INC-12:1`) | type, department, short text, Jira task key once created |
 
@@ -61,9 +62,14 @@ A department mapped to more than one affected system gets one acknowledgement pe
 5. The portal banner and command board pick it up on their next refresh.
 
 **Activate (planned)**
-1. Hospital IT fills in the form on the command board: system, start time, end time. (Proposal, confirmed in task #30.)
-2. Fallback saves a "scheduled" activation. Departments can acknowledge in advance.
-3. The 5-minute check starts it once the start time has passed.
+1. A Jira admin presses "Schedule downtime" on the command board and fills in: name (optional, defaults to "<System> planned downtime"), systems (one or more), start and end, in the hospital's time zone from settings. The backend checks that they are a Jira admin. It refuses a start in the past, an end that isn't after the start, systems with no mapped departments, and times that overlap another scheduled downtime (one ending exactly when the next starts is fine). Each refusal names the form field it belongs to.
+2. Fallback saves a "scheduled" activation with one "waiting" acknowledgement per mapped department. A department mapped to two of the systems gets only one. The save claims the plan number first (status "saving", hidden everywhere), then saves the acknowledgements, then sets "scheduled". If the save fails, it removes what it saved in the same order as a cancel.
+3. Departments can acknowledge in advance, from the board or the portal. Before it starts, only its departments' coordinators and backups see it in the portal, and only while nothing else is active (including a drill).
+4. The 5-minute check starts it once the start time has passed: status "active", started at = now. Advance acknowledgements stay. Departments still waiting get the normal deadline, counted from that real start. If an incident is active, the planned downtime still starts, but the board and portal keep showing the incident.
+5. A Jira admin can cancel a scheduled downtime, but not edit it. Cancelling sets status "cancelling", deletes its acknowledgements, then deletes the activation. If it stops halfway, cancelling again finishes it. Once it has started, it can't be cancelled.
+- Known limit: departments mapped after a downtime is scheduled aren't added to it. Cancel it and schedule it again.
+- Known limit: while an incident is shown, a planned downtime that started during it still runs escalation in the background. Its departments can be marked overdue although the board and portal don't show it. There is no incident comment, because it has no incident.
+- Known limit: the overlap check reads a list, which can be a moment out of date, so two saves at the very same moment could both go through.
 
 **Activate (drill)**
 1. "Start drill" on the command board, then pick a system.
@@ -76,7 +82,7 @@ A department mapped to more than one affected system gets one acknowledgement pe
 - Two presses at the same instant: the save gets back the record it replaced (like `markOverdue`), and if that was already acknowledged it puts it back, so exactly one press is told it succeeded and the other gets "just before you". Known limit: if the 5-minute check runs at that same moment, the record still ends up correct, but the second person can be told it succeeded.
 
 **Escalate (every 5 minutes)**
-1. Start any scheduled activations whose start time has passed.
+1. Start any scheduled planned downtimes whose start time has passed, setting started at to now (see Activate (planned)).
 2. For each active activation, find departments still waiting past the deadline. Before any notification, save their status as "overdue" and the "escalated at" time, so a duplicate run doesn't notify twice.
 3. Then notify in this order:
    1. Mark the department overdue on the command board.
@@ -158,5 +164,5 @@ The incident team means the service project's agents: users with permission to e
 | --- | --- |
 | Setup, drills, planned downtime, reset | Jira admins |
 | Activate or stand down a department | Jira admins and the incident team |
-| Acknowledge | That department's coordinator or backup, or the incident team on the board for them |
+| Acknowledge | That department's coordinator or backup, or the incident team on the board for them. Drills and planned downtimes have no incident, so anyone who can open the board may acknowledge there for them. |
 | Log recovery counts | That department's coordinator or backup, or the incident team |
