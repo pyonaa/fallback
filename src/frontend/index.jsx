@@ -1,5 +1,6 @@
 // Command board (task #27): the Jira global page.
 // Shows every department in the active downtime or drill and refreshes every 30 seconds.
+// With nothing active, it can also show the planned board of a scheduled downtime (task #30).
 // The data comes from getCommandBoard in src/resolvers/index.js.
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -32,6 +33,7 @@ import ForgeReconciler, {
   Text,
   Textfield,
   TimePicker,
+  User,
   xcss,
 } from '@forge/react';
 import { invoke, router } from '@forge/bridge';
@@ -41,7 +43,12 @@ import { invoke, router } from '@forge/bridge';
 // "width: 0" with flexGrow and minWidth shares a row out evenly, and anything that can't
 // fit its minimum width wraps onto the next line. That is how the page stacks on a phone.
 
-const pageStyle = xcss({ backgroundColor: 'elevation.surface.sunken', padding: 'space.300' });
+// Less padding on a phone (below 480 px), so the cards get more room
+const pageStyle = xcss({
+  backgroundColor: 'elevation.surface.sunken',
+  padding: 'space.150',
+  '@media (min-width: 30rem)': { padding: 'space.300' },
+});
 const contentStyle = xcss({ width: '100%', maxWidth: '1280px' });
 const whiteCard = xcss({
   backgroundColor: 'elevation.surface',
@@ -54,22 +61,30 @@ const stateBadgeBase = { paddingInline: 'space.100', paddingBlock: 'space.025', 
 const drillBadge = xcss({ ...stateBadgeBase, backgroundColor: 'color.background.discovery.bold' });
 const liveBadge = xcss({ ...stateBadgeBase, backgroundColor: 'color.background.neutral.bold' });
 
-// Navy banner and its number tiles
+// Navy banner and its number tiles.
+// Below 480 px (a phone) the banner and tiles have less padding and no minimum widths, so nothing
+// sticks out of the banner. The "@media (min-width: 30rem)" parts apply from 480 px up, like the portal.
 const bannerStyle = xcss({
   backgroundColor: 'color.background.brand.boldest',
-  padding: 'space.300',
-  borderRadius: 'radius.xxlarge', // about 16 px
+  padding: 'space.200',
+  borderRadius: 'radius.xlarge', // about 12 px
+  '@media (min-width: 30rem)': { padding: 'space.300' },
 });
 const tileSize = {
   flexGrow: 1,
-  width: '0',
-  minWidth: '120px', // 4 in a row on a computer, 2 by 2 on a phone
-  padding: 'space.200',
+  width: '0', // with flexGrow, the two tiles of a pair share its row evenly
+  minWidth: '0',
+  padding: 'space.100',
   borderRadius: 'radius.xlarge',
+  '@media (min-width: 30rem)': { minWidth: '120px', padding: 'space.200' }, // 4 in a row on a computer
 };
 // Two tiles side by side. Both pairs fit in one row on a computer (4 tiles);
-// on a narrow screen each pair gets its own row (2 + 2, never 3 + 1).
-const tilePair = xcss({ flexGrow: 1, width: '0', minWidth: '252px' }); // two 120 px tiles plus the space between
+// on a narrow screen each pair gets its own row (2 + 2, never 3 + 1). On a phone each pair takes the full width.
+const tilePair = xcss({
+  flexGrow: 1,
+  width: '100%',
+  '@media (min-width: 30rem)': { width: '0', minWidth: '252px' }, // two 120 px tiles plus the space between
+});
 const overdueTile = xcss({ ...tileSize, backgroundColor: 'elevation.surface' });
 const blueTile = xcss({ ...tileSize, backgroundColor: 'color.background.brand.bold.hovered' });
 const segmentSize = { flexGrow: 1, width: '0', height: '6px', borderRadius: 'radius.full' };
@@ -92,14 +107,24 @@ const notYetSegment = xcss({ ...segmentSize, backgroundColor: 'color.background.
 // Schedule form: the date and the time share a row, on a phone too
 const halfRow = xcss({ flexGrow: 1, width: '0' });
 
-// Status lanes and department cards
-const laneStyle = xcss({
+// Status lanes and department cards.
+// On a phone (below 480 px) lanes, columns and cards take the full width with no minimum width,
+// so none is wider than the page. From 480 px up they share rows as before.
+const laneBase = {
   flexGrow: 1,
-  width: '0',
-  minWidth: '260px',
+  width: '100%',
   backgroundColor: 'color.background.accent.blue.subtlest',
   padding: 'space.200',
-  borderRadius: 'radius.xxlarge',
+  borderRadius: 'radius.xlarge',
+  '@media (min-width: 30rem)': { width: '0', minWidth: '260px' },
+};
+const laneStyle = xcss(laneBase);
+// A lane twice as wide as the others, with its cards side by side where they fit (planned board)
+const wideLaneStyle = xcss({ ...laneBase, flexGrow: 2 });
+const laneCardColumn = xcss({
+  flexGrow: 1,
+  width: '100%',
+  '@media (min-width: 30rem)': { width: '0', minWidth: '240px' },
 });
 const departmentCardBase = {
   backgroundColor: 'elevation.surface',
@@ -117,18 +142,40 @@ const backupAskedPill = xcss({ ...pillBase, backgroundColor: 'color.background.a
 const noBackupPill = xcss({ ...pillBase, backgroundColor: 'color.background.neutral' });
 
 // The two big cards: selected department (about two thirds) and activity log
-const bigCardBase = { width: '0', backgroundColor: 'elevation.surface', borderRadius: 'radius.xxlarge' };
-const selectedCardStyle = xcss({ ...bigCardBase, flexGrow: 2, minWidth: '300px' });
-const logCardStyle = xcss({ ...bigCardBase, flexGrow: 1, minWidth: '260px', padding: 'space.300' });
+const bigCardBase = { width: '0', backgroundColor: 'elevation.surface', borderRadius: 'radius.xlarge' };
+// On a phone (below 480 px) the selected department takes the full width, so it's never wider than the page
+const selectedCardStyle = xcss({
+  ...bigCardBase,
+  flexGrow: 2,
+  width: '100%',
+  '@media (min-width: 30rem)': { width: '0', minWidth: '300px' },
+});
+const logCardStyle = xcss({
+  ...bigCardBase,
+  flexGrow: 1,
+  width: '100%',
+  padding: 'space.200',
+  '@media (min-width: 30rem)': { width: '0', minWidth: '260px', padding: 'space.300' },
+});
 const titleStrip = xcss({
   backgroundColor: 'color.background.brand.boldest',
-  padding: 'space.300',
-  borderTopLeftRadius: 'radius.xxlarge',
-  borderTopRightRadius: 'radius.xxlarge',
+  padding: 'space.200',
+  borderTopLeftRadius: 'radius.xlarge',
+  borderTopRightRadius: 'radius.xlarge',
+  '@media (min-width: 30rem)': { padding: 'space.300' },
 });
-const selectedBody = xcss({ padding: 'space.300' });
-const contactColumn = xcss({ flexGrow: 1, width: '0', minWidth: '180px' });
-const procedureColumn = xcss({ flexGrow: 2, width: '0', minWidth: '240px' });
+const selectedBody = xcss({ padding: 'space.200', '@media (min-width: 30rem)': { padding: 'space.300' } });
+// Contacts and procedures inside the selected department: side by side from 480 px, stacked on a phone
+const contactColumn = xcss({
+  flexGrow: 1,
+  width: '100%',
+  '@media (min-width: 30rem)': { width: '0', minWidth: '180px' },
+});
+const procedureColumn = xcss({
+  flexGrow: 2,
+  width: '100%',
+  '@media (min-width: 30rem)': { width: '0', minWidth: '240px' },
+});
 const contactTile = xcss({
   backgroundColor: 'color.background.accent.blue.subtlest',
   padding: 'space.150',
@@ -165,11 +212,28 @@ const firstName = (person) => person.name.split(' ')[0];
 const formatMinutes = (minutes) =>
   minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`;
 
-// Shows a department's status. Acknowledged ones show the time instead, in green.
+const MINUTES_PER_DAY = 24 * 60;
+
+// "12 min", "3 h 46 min", or from one day on "7 days 4 h" (the minutes are left out)
+const formatStartsIn = (minutes) => {
+  if (minutes < MINUTES_PER_DAY) return formatMinutes(minutes);
+  const hours = Math.floor((minutes % MINUTES_PER_DAY) / 60);
+  return `${countText(Math.floor(minutes / MINUTES_PER_DAY), 'day')}${hours ? ` ${hours} h` : ''}`;
+};
+
+// "2 h", "45 min", or "1 day 2 h 30 min"
+const formatDuration = (minutes) => {
+  if (minutes < MINUTES_PER_DAY) return formatMinutes(minutes);
+  const rest = minutes % MINUTES_PER_DAY;
+  return `${countText(Math.floor(minutes / MINUTES_PER_DAY), 'day')}${rest ? ` ${formatMinutes(rest)}` : ''}`;
+};
+
+// Shows a department's status. Acknowledged ones show acknowledgedLabel instead, in green:
+// the time, "In advance", or on the planned board the date.
 // overdueText says how late, e.g. "3 min late" (Lozenge shows it in capitals).
 const StatusLozenge = ({ department, overdueText }) => {
   if (department.status === 'acknowledged') {
-    return <Lozenge appearance="success">{department.acknowledgedTime}</Lozenge>;
+    return <Lozenge appearance="success">{department.acknowledgedLabel}</Lozenge>;
   }
   if (department.status === 'overdue') return <Lozenge appearance="removed">{overdueText}</Lozenge>;
   return <Lozenge>Waiting</Lozenge>;
@@ -196,16 +260,33 @@ const StateBadge = ({ isDrill }) => (
   </Box>
 );
 
-const Header = ({ activation, isAdmin, anythingRunning, onSchedule }) => (
+// Teal PLANNED badge, on the planned board and the Upcoming card
+const PlannedBadge = () => (
+  <Box xcss={plannedBadge}>
+    <Text size="small" weight="bold" color="color.text.inverse">
+      PLANNED
+    </Text>
+  </Box>
+);
+
+// isPlanned: the planned board is showing, with its own buttons instead of Schedule and Start drill
+const Header = ({ activation, isAdmin, anythingRunning, onSchedule, isPlanned, onBack, onCancelPlan }) => (
   <Inline spread="space-between" alignBlock="center" space="space.150" shouldWrap>
     <Inline space="space.150" alignBlock="center">
       <Heading as="h1">Command board</Heading>
       {activation && <StateBadge isDrill={activation.type === 'drill'} />}
+      {isPlanned && <PlannedBadge />}
     </Inline>
     <Inline space="space.100" alignBlock="start" shouldWrap>
+      {isPlanned && (
+        <Button appearance="subtle" onClick={onBack}>
+          Back to command board
+        </Button>
+      )}
+      {isPlanned && isAdmin && <Button onClick={onCancelPlan}>Cancel this downtime</Button>}
       {/* Start drill and End drill don't do anything yet: drills are task #36 */}
-      {!activation && isAdmin && <Button onClick={onSchedule}>Schedule downtime</Button>}
-      {!activation && isAdmin && (
+      {!activation && !isPlanned && isAdmin && <Button onClick={onSchedule}>Schedule downtime</Button>}
+      {!activation && !isPlanned && isAdmin && (
         <Stack space="space.050">
           <Button appearance="primary" isDisabled={anythingRunning}>
             Start drill
@@ -229,98 +310,154 @@ const Header = ({ activation, isAdmin, anythingRunning, onSchedule }) => (
 
 // ----- Banner -----
 
+// Navy banner: a title, a line under it, and four tiles in two pairs
+const BannerFrame = ({ title, subtitle, tiles }) => (
+  <Box xcss={bannerStyle}>
+    <Stack space="space.200">
+      <Stack space="space.050">
+        <Heading as="h2" size="medium" color="color.text.inverse">
+          {title}
+        </Heading>
+        <Text color="color.text.inverse">{subtitle}</Text>
+      </Stack>
+      {/* "stretch" makes the tiles the same height */}
+      <Inline space="space.150" alignBlock="stretch" shouldWrap>
+        <Box xcss={tilePair}>
+          <Inline space="space.150" alignBlock="stretch">
+            {tiles[0]}
+            {tiles[1]}
+          </Inline>
+        </Box>
+        <Box xcss={tilePair}>
+          <Inline space="space.150" alignBlock="stretch">
+            {tiles[2]}
+            {tiles[3]}
+          </Inline>
+        </Box>
+      </Inline>
+    </Stack>
+  </Box>
+);
+
+// The white tile: a coloured label, a number, and an optional line under it in the same colour
+const WhiteTile = ({ label, color, count, detail }) => (
+  <Box xcss={overdueTile}>
+    <Stack space="space.050">
+      <Text size="small" weight="bold" color={color}>
+        {label}
+      </Text>
+      {/* The only number in Heading's largest size, so it stands out most */}
+      <Heading as="span" size="xxlarge">
+        {String(count)}
+      </Heading>
+      {detail && (
+        <Text size="small" color={color}>
+          {detail}
+        </Text>
+      )}
+    </Stack>
+  </Box>
+);
+
+// A blue tile: a label, a value, and anything under it (a line of text or segments)
+const BlueTile = ({ label, value, space = 'space.050', children }) => (
+  <Box xcss={blueTile}>
+    <Stack space={space}>
+      <Text size="small" weight="bold" color="color.text.inverse">
+        {label}
+      </Text>
+      <Heading as="span" size="large" color="color.text.inverse">
+        {value}
+      </Heading>
+      {children}
+    </Stack>
+  </Box>
+);
+
+const TileNote = ({ children }) => (
+  <Text size="small" color="color.text.inverse">
+    {children}
+  </Text>
+);
+
+// One segment per department; the first "filled" ones are filled in
+const Segments = ({ total, filled }) => (
+  <Inline space="space.050">
+    {Array.from({ length: total }, (_, index) => (
+      <Box key={index} xcss={index < filled ? filledSegment : emptySegment} />
+    ))}
+  </Inline>
+);
+
 const Banner = ({ board, active, overdue, waiting, acknowledged }) => {
-  const { type, incidentKey, startedTime } = board.activation;
+  const { type, incidentKey, name, startedTime } = board.activation;
   const deadlineText = `deadline ${countText(board.deadlineMinutes, 'minute')}`;
   let subtitle = `Started ${startedTime} · ${deadlineText}`;
   if (type === 'drill') subtitle = `Drill started ${startedTime} · ${deadlineText}`;
   else if (incidentKey) subtitle = `Incident ${incidentKey} · started ${startedTime} · ${deadlineText}`;
+  else if (type === 'planned') subtitle = `${name} · started ${startedTime} · ${deadlineText}`;
 
   return (
-    <Box xcss={bannerStyle}>
-      <Stack space="space.200">
-        <Stack space="space.050">
-          <Heading as="h2" size="medium" color="color.text.inverse">
-            {`${board.activation.systemNames} down`}
-          </Heading>
-          <Text color="color.text.inverse">{subtitle}</Text>
-        </Stack>
-        {/* "stretch" makes the tiles the same height */}
-        <Inline space="space.150" alignBlock="stretch" shouldWrap>
-          <Box xcss={tilePair}>
-            <Inline space="space.150" alignBlock="stretch">
-              <Box xcss={overdueTile}>
-                <Stack space="space.050">
-                  <Text size="small" weight="bold" color="color.text.danger">
-                    Overdue
-                  </Text>
-                  {/* The only number in Heading's largest size, so it stands out most */}
-                  <Heading as="span" size="xxlarge">
-                    {String(overdue.length)}
-                  </Heading>
-                  {overdue.length > 0 && (
-                    <Text size="small" color="color.text.danger">
-                      {overdue.map((department) => department.name).join(', ')}
-                    </Text>
-                  )}
-                </Stack>
-              </Box>
-              <Box xcss={blueTile}>
-                <Stack space="space.100">
-                  <Text size="small" weight="bold" color="color.text.inverse">
-                    Acknowledged
-                  </Text>
-                  <Heading as="span" size="large" color="color.text.inverse">
-                    {`${acknowledged.length} of ${active.length}`}
-                  </Heading>
-                  {/* One segment per department; acknowledged ones are filled in */}
-                  <Inline space="space.050">
-                    {active.map((department, index) => (
-                      <Box
-                        key={department.id}
-                        xcss={index < acknowledged.length ? filledSegment : emptySegment}
-                      />
-                    ))}
-                  </Inline>
-                </Stack>
-              </Box>
-            </Inline>
-          </Box>
-          <Box xcss={tilePair}>
-            <Inline space="space.150" alignBlock="stretch">
-              <Box xcss={blueTile}>
-                <Stack space="space.050">
-                  <Text size="small" weight="bold" color="color.text.inverse">
-                    Waiting
-                  </Text>
-                  <Heading as="span" size="large" color="color.text.inverse">
-                    {String(waiting.length)}
-                  </Heading>
-                  {waiting.length === 0 && (
-                    <Text size="small" color="color.text.inverse">
-                      Nobody still waiting
-                    </Text>
-                  )}
-                </Stack>
-              </Box>
-              <Box xcss={blueTile}>
-                <Stack space="space.050">
-                  <Text size="small" weight="bold" color="color.text.inverse">
-                    Since start
-                  </Text>
-                  <Heading as="span" size="large" color="color.text.inverse">
-                    {formatMinutes(board.minutesSinceStart)}
-                  </Heading>
-                  <Text size="small" color="color.text.inverse">
-                    {`${board.deadlinePassed ? 'Deadline passed at' : 'Deadline at'} ${board.deadlineTime}`}
-                  </Text>
-                </Stack>
-              </Box>
-            </Inline>
-          </Box>
-        </Inline>
-      </Stack>
-    </Box>
+    <BannerFrame
+      title={`${board.activation.systemNames} down`}
+      subtitle={subtitle}
+      tiles={[
+        <WhiteTile
+          key="overdue"
+          label="Overdue"
+          color="color.text.danger"
+          count={overdue.length}
+          detail={overdue.length > 0 && overdue.map((department) => department.name).join(', ')}
+        />,
+        <BlueTile key="acknowledged" label="Acknowledged" value={`${acknowledged.length} of ${active.length}`} space="space.100">
+          <Segments total={active.length} filled={acknowledged.length} />
+        </BlueTile>,
+        <BlueTile key="waiting" label="Waiting" value={String(waiting.length)}>
+          {waiting.length === 0 && <TileNote>Nobody still waiting</TileNote>}
+        </BlueTile>,
+        <BlueTile key="since" label="Since start" value={formatMinutes(board.minutesSinceStart)}>
+          <TileNote>{`${board.deadlinePassed ? 'Deadline passed at' : 'Deadline at'} ${board.deadlineTime}`}</TileNote>
+        </BlueTile>,
+      ]}
+    />
+  );
+};
+
+// The planned board's banner (task #30). Nothing is overdue before it starts, so the white tile is blue text.
+const PlannedBanner = ({ plan, waiting, acknowledged }) => {
+  const total = waiting.length + acknowledged.length;
+  const when = `${plan.whenText} (${plan.timeZone})`;
+  return (
+    <BannerFrame
+      title={plan.name}
+      // A typed name may not say which systems, so they are added
+      subtitle={plan.systemNames ? `${plan.systemNames} · ${when}` : when}
+      tiles={[
+        <WhiteTile
+          key="waiting"
+          label="Not acknowledged yet"
+          color="color.text.accent.blue.bolder"
+          count={waiting.length}
+          detail={
+            waiting.length > 0 ? waiting.map((department) => department.name).join(', ') : 'Everyone has acknowledged'
+          }
+        />,
+        <BlueTile key="advance" label="Acknowledged in advance" value={`${acknowledged.length} of ${total}`} space="space.100">
+          <Segments total={total} filled={acknowledged.length} />
+        </BlueTile>,
+        // Past the start time, but the 5-minute check hasn't started it yet
+        <BlueTile
+          key="starts"
+          label="Starts in"
+          value={plan.minutesUntilStart > 0 ? formatStartsIn(plan.minutesUntilStart) : 'Any minute'}
+        >
+          <TileNote>{`Starts by itself at ${plan.startTime}`}</TileNote>
+        </BlueTile>,
+        <BlueTile key="duration" label="Duration" value={formatDuration(plan.durationMinutes)}>
+          <TileNote>{`Recovery starts at ${plan.recoveryTime}`}</TileNote>
+        </BlueTile>,
+      ]}
+    />
   );
 };
 
@@ -349,7 +486,8 @@ const DepartmentCard = ({ department, minutesLate, isSelected, onView, ack, onAc
   return (
     <Box xcss={isSelected ? selectedDepartmentCard : departmentCard}>
       <Stack space="space.100">
-        <Inline spread="space-between" alignBlock="center" space="space.100">
+        {/* On a narrow screen the status label wraps under the name instead of being cut off */}
+        <Inline spread="space-between" alignBlock="center" space="space.100" rowSpace="space.050" shouldWrap>
           <Text weight="bold">{department.name}</Text>
           <StatusLozenge department={department} overdueText={`${formatMinutes(minutesLate)} late`} />
         </Inline>
@@ -399,6 +537,7 @@ const DepartmentCard = ({ department, minutesLate, isSelected, onView, ack, onAc
 
 // badgeAppearance gives each lane its colour (red, blue or green) on the count badge.
 // emptyDetail (optional) adds a small line under a bold emptyText.
+// isWide (optional) makes the lane twice as wide, with its cards side by side where they fit.
 const Lane = ({
   title,
   badgeAppearance,
@@ -410,47 +549,62 @@ const Lane = ({
   onView,
   ack,
   onAcknowledge,
-}) => (
-  <Box xcss={laneStyle}>
-    <Stack space="space.150">
-      <Inline space="space.100" alignBlock="center">
-        <Heading as="h2" size="small">
-          {title}
-        </Heading>
-        <Badge appearance={badgeAppearance}>{departments.length}</Badge>
-      </Inline>
-      {departments.length === 0 && (
-        <Box xcss={whiteCard}>
-          {emptyDetail ? (
-            <Stack space="space.050">
-              <Text as="span" align="center" weight="bold">
+  isWide,
+}) => {
+  const cards = departments.map((department) => (
+    <DepartmentCard
+      key={department.id}
+      department={department}
+      minutesLate={minutesLate}
+      isSelected={department.id === selectedId}
+      onView={() => onView(department.id)}
+      ack={ack}
+      onAcknowledge={onAcknowledge}
+    />
+  ));
+
+  return (
+    <Box xcss={isWide ? wideLaneStyle : laneStyle}>
+      <Stack space="space.150">
+        <Inline space="space.100" alignBlock="center">
+          <Heading as="h2" size="small">
+            {title}
+          </Heading>
+          <Badge appearance={badgeAppearance}>{departments.length}</Badge>
+        </Inline>
+        {departments.length === 0 && (
+          <Box xcss={whiteCard}>
+            {emptyDetail ? (
+              <Stack space="space.050">
+                <Text as="span" align="center" weight="bold">
+                  {emptyText}
+                </Text>
+                <Text as="span" align="center" size="small" color="color.text.subtle">
+                  {emptyDetail}
+                </Text>
+              </Stack>
+            ) : (
+              <Text align="center" color="color.text.subtle">
                 {emptyText}
               </Text>
-              <Text as="span" align="center" size="small" color="color.text.subtle">
-                {emptyDetail}
-              </Text>
-            </Stack>
-          ) : (
-            <Text align="center" color="color.text.subtle">
-              {emptyText}
-            </Text>
-          )}
-        </Box>
-      )}
-      {departments.map((department) => (
-        <DepartmentCard
-          key={department.id}
-          department={department}
-          minutesLate={minutesLate}
-          isSelected={department.id === selectedId}
-          onView={() => onView(department.id)}
-          ack={ack}
-          onAcknowledge={onAcknowledge}
-        />
-      ))}
-    </Stack>
-  </Box>
-);
+            )}
+          </Box>
+        )}
+        {isWide ? (
+          <Inline space="space.150" shouldWrap>
+            {cards.map((card) => (
+              <Box key={card.key} xcss={laneCardColumn}>
+                {card}
+              </Box>
+            ))}
+          </Inline>
+        ) : (
+          cards
+        )}
+      </Stack>
+    </Box>
+  );
+};
 
 // ----- Selected department -----
 
@@ -578,6 +732,13 @@ const ActivityLog = ({ events }) => (
                 {event.time}
               </Text>
               <Text as="span">{event.text}</Text>
+              {/* A planned downtime's "Scheduled" event names the admin. User shows their Jira name and picture. */}
+              {event.scheduledByAccountId && (
+                <Inline space="space.050" alignBlock="center">
+                  <Text as="span">by</Text>
+                  <User accountId={event.scheduledByAccountId} />
+                </Inline>
+              )}
             </Stack>
           </Box>
         </Inline>
@@ -999,7 +1160,8 @@ const cancelText = (count) => {
   return `The portal banners go away, and the ${count} advance ${acknowledgements} cleared.`;
 };
 
-// Asks before cancelling. plan is one item of the board's "upcoming" list: { id, name, acknowledgedCount }.
+// Asks before cancelling. plan is an item of the board's "upcoming" list, or the planned board's plan:
+// { id, name, whenText, acknowledgedCount }.
 // onCancelled runs after a successful cancel; it closes the dialog and reloads the board.
 const CancelDowntimeDialog = ({ plan, onClose, onCancelled }) => {
   const [saving, setSaving] = useState(false);
@@ -1030,6 +1192,10 @@ const CancelDowntimeDialog = ({ plan, onClose, onCancelled }) => {
       </ModalHeader>
       <ModalBody>
         <Stack space="space.150">
+          {/* Two downtimes can have the same name, so the date says which one */}
+          <Text as="span" color="color.text.subtle">
+            {plan.whenText}
+          </Text>
           <Text>{cancelText(plan.acknowledgedCount)}</Text>
           <Text size="small" color="color.text.subtle">
             Scheduled downtime can't be edited. To change the times, cancel it and schedule it again.
@@ -1055,17 +1221,13 @@ const CancelDowntimeDialog = ({ plan, onClose, onCancelled }) => {
 
 // ----- Upcoming planned downtime (task #30) -----
 
-const UpcomingPlan = ({ plan, isAdmin, onCancel }) => (
+const UpcomingPlan = ({ plan, isAdmin, onView, onCancel }) => (
   <Box xcss={upcomingBox}>
     <Stack space="space.100">
       {/* On a narrow screen the badge wraps under the name instead of sticking out */}
       <Inline spread="space-between" alignBlock="center" space="space.100" rowSpace="space.050" shouldWrap>
         <Text weight="bold">{plan.name}</Text>
-        <Box xcss={plannedBadge}>
-          <Text size="small" weight="bold" color="color.text.inverse">
-            PLANNED
-          </Text>
-        </Box>
+        <PlannedBadge />
       </Inline>
       {/* "span" avoids the extra space Jira puts above a second paragraph */}
       <Text as="span" size="small" color="color.text.subtle">
@@ -1083,25 +1245,30 @@ const UpcomingPlan = ({ plan, isAdmin, onCancel }) => (
             ? `Cancelling didn't finish. ${isAdmin ? 'Press Cancel downtime to try again.' : 'A Jira admin can try again.'}`
             : `${plan.acknowledgedCount} of ${plan.departmentCount} acknowledged in advance`}
         </Text>
-        {isAdmin && (
-          <Button appearance="subtle" onClick={() => onCancel(plan)}>
-            Cancel downtime
-          </Button>
-        )}
+        <Inline space="space.100">
+          {/* Not on one stuck as "cancelling": it is only waiting for the cancel to finish */}
+          {!plan.isCancelling && <Button onClick={() => onView(plan.id)}>View</Button>}
+          {isAdmin && (
+            <Button appearance="subtle" onClick={() => onCancel(plan)}>
+              Cancel downtime
+            </Button>
+          )}
+        </Inline>
       </Inline>
     </Stack>
   </Box>
 );
 
-// Soonest first (the backend sorts them). Everyone who can open the board sees it; only admins can cancel.
-const UpcomingCard = ({ upcoming, isAdmin, onCancel }) => (
+// Soonest first (the backend sorts them). Everyone who can open the board sees it and can View;
+// only admins can cancel.
+const UpcomingCard = ({ upcoming, isAdmin, onView, onCancel }) => (
   <Box xcss={whiteCard}>
     <Stack space="space.150">
       <Heading as="h2" size="small">
         Upcoming planned downtime
       </Heading>
       {upcoming.map((plan) => (
-        <UpcomingPlan key={plan.id} plan={plan} isAdmin={isAdmin} onCancel={onCancel} />
+        <UpcomingPlan key={plan.id} plan={plan} isAdmin={isAdmin} onView={onView} onCancel={onCancel} />
       ))}
     </Stack>
   </Box>
@@ -1120,6 +1287,10 @@ const App = () => {
   const counts = useRef({ formsEntered: '', formsTotal: '' });
   const [isScheduleOpen, setIsScheduleOpen] = useState(false); // the Schedule downtime form
   const [cancelPlan, setCancelPlan] = useState(null); // the planned downtime whose Cancel dialog is open
+  const [viewingPlanId, setViewingPlanId] = useState(null); // the planned downtime opened with View, or null
+  // Counts the loads, so an older answer that arrives after a newer one is ignored.
+  // A "ref" is remembered between redraws without causing one.
+  const loadCount = useRef(0);
 
   // Asked once when the page opens, not on every refresh.
   // If Jira can't answer, the admin buttons stay hidden but the board still works.
@@ -1129,27 +1300,40 @@ const App = () => {
       .catch((error) => console.error("Couldn't check Jira admin permission:", error));
   }, []);
 
-  // "invoke" calls getCommandBoard in src/resolvers/index.js
-  const load = useCallback(
-    () =>
-      invoke('getCommandBoard')
-        .then((result) => {
-          setBoard(result);
-          setFailed(false);
-        })
-        .catch((error) => {
-          console.error("Couldn't load the command board:", error);
-          setFailed(true);
-        }),
-    []
-  );
+  // "invoke" calls getCommandBoard in src/resolvers/index.js.
+  // While a planned downtime is open, it also asks for its planned board.
+  const load = useCallback(() => {
+    loadCount.current += 1;
+    const thisLoad = loadCount.current;
+    return invoke('getCommandBoard', { planId: viewingPlanId })
+      .then((result) => {
+        if (thisLoad !== loadCount.current) return; // a newer load has started since
+        setBoard(result);
+        setFailed(false);
+        // It was cancelled, or a downtime or drill is now active: show the normal or live board
+        if (viewingPlanId && !result.plan) setViewingPlanId(null);
+      })
+      .catch((error) => {
+        if (thisLoad !== loadCount.current) return;
+        console.error("Couldn't load the command board:", error);
+        setFailed(true);
+      });
+  }, [viewingPlanId]);
 
+  // Runs again when a planned downtime is opened or closed, so its board loads straight away
   useEffect(() => {
     load();
     // Keeps refreshing after a failed load too, so the board comes back by itself
     const timer = setInterval(load, 30 * 1000); // every 30 seconds
     return () => clearInterval(timer); // stop refreshing when the page closes
   }, [load]);
+
+  // Opens a planned downtime's board, starting with no department selected and no old message
+  const openPlan = (planId) => {
+    setViewingPlanId(planId);
+    setChosenId(null);
+    setAck(null);
+  };
 
   const tryAgain = () => {
     setFailed(false);
@@ -1163,8 +1347,9 @@ const App = () => {
     setChosenId(departmentId); // keeps it selected, so its result stays in view after the reload
     setAck({ departmentId, from, state: 'saving' });
     try {
-      // "invoke" calls acknowledge in src/resolvers/index.js
-      const result = await invoke('acknowledge', { activationId: board.activation.id, departmentId });
+      // "invoke" calls acknowledge in src/resolvers/index.js. On the planned board it is saved as "in advance".
+      const activationId = board.activation?.id ?? board.plan.id;
+      const result = await invoke('acknowledge', { activationId, departmentId });
       // Reload first, so the button only comes back once the board shows the new state
       await load();
       if (result.error) {
@@ -1245,10 +1430,10 @@ const App = () => {
     </SectionMessage>
   );
 
-  // The pop-ups. They are part of both page layouts below, so an open form isn't lost
-  // if a downtime starts while someone is typing.
+  // The pop-ups. They are part of every page layout below. The fixed key lets React see they are
+  // the same pop-ups in every layout, so an open form isn't lost if a downtime starts while someone types.
   const dialogs = (
-    <>
+    <React.Fragment key="dialogs">
       <ModalTransition>
         {isScheduleOpen && (
           <ScheduleForm
@@ -1272,8 +1457,69 @@ const App = () => {
           />
         )}
       </ModalTransition>
-    </>
+    </React.Fragment>
   );
+
+  // ----- Planned board (task #30) -----
+  // A scheduled downtime opened with View. The backend only sends it while nothing is active.
+  const plan = !board.activation && viewingPlanId && board.plan?.id === viewingPlanId ? board.plan : null;
+  if (plan) {
+    // Nothing is ever overdue before it starts, so there are only two lanes
+    const planWaiting = plan.departments.filter((department) => department.status !== 'acknowledged');
+    const planAcknowledged = plan.departments.filter((department) => department.status === 'acknowledged');
+    // Until someone presses "View procedure": the first department that hasn't acknowledged
+    const planSelected =
+      plan.departments.find((department) => department.id === chosenId) ?? planWaiting[0] ?? plan.departments[0];
+
+    return (
+      <Page>
+        {refreshWarning}
+        <Header
+          activation={null}
+          isAdmin={isAdmin}
+          isPlanned
+          onBack={() => setViewingPlanId(null)}
+          onCancelPlan={() => setCancelPlan(plan)}
+        />
+        <PlannedBanner plan={plan} waiting={planWaiting} acknowledged={planAcknowledged} />
+        <Inline space="space.200" alignBlock="stretch" shouldWrap>
+          <Lane
+            title="Not acknowledged yet"
+            badgeAppearance="primary"
+            departments={planWaiting}
+            emptyText="Everyone has acknowledged."
+            minutesLate={0}
+            selectedId={planSelected?.id}
+            onView={setChosenId}
+            ack={ack}
+            onAcknowledge={acknowledge}
+          />
+          <Lane
+            title="Acknowledged in advance"
+            badgeAppearance="success"
+            departments={planAcknowledged}
+            emptyText="Nobody has acknowledged yet."
+            minutesLate={0}
+            selectedId={planSelected?.id}
+            onView={setChosenId}
+            ack={ack}
+            onAcknowledge={acknowledge}
+            isWide
+          />
+        </Inline>
+        {/* Same as the live board: on a phone the selected department comes first */}
+        <Inline space="space.200" alignBlock="stretch" shouldWrap>
+          {planSelected && (
+            <SelectedDepartment department={planSelected} minutesLate={0} ack={ack} onAcknowledge={acknowledge} />
+          )}
+          <Box xcss={logCardStyle}>
+            <ActivityLog events={plan.events} />
+          </Box>
+        </Inline>
+        {dialogs}
+      </Page>
+    );
+  }
 
   if (!board.activation) {
     return (
@@ -1289,7 +1535,7 @@ const App = () => {
           <Text>No active downtime</Text>
         </Box>
         {board.upcoming.length > 0 && (
-          <UpcomingCard upcoming={board.upcoming} isAdmin={isAdmin} onCancel={setCancelPlan} />
+          <UpcomingCard upcoming={board.upcoming} isAdmin={isAdmin} onView={openPlan} onCancel={setCancelPlan} />
         )}
         {dialogs}
       </Page>
@@ -1307,6 +1553,7 @@ const App = () => {
             <RecoveryModal editing={editing} setEditing={setEditing} counts={counts} onSave={saveRecovery} />
           )}
         </ModalTransition>
+        {dialogs}
       </Page>
     );
   }
