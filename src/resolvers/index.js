@@ -136,6 +136,38 @@ const buildEvents = (activation, systemNames, departments) => {
   return events.sort((a, b) => b.at.localeCompare(a.at));
 };
 
+// "Sun 20 Dec" on the hospital's clock
+const formatShortDate = (isoTime, timeZone) =>
+  new Date(isoTime).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone });
+
+// "Sun 20 Dec, 01:00 to 03:00", or "Sun 20 Dec, 23:00 to Mon 21 Dec, 02:00" when it ends on another day
+const formatTimeRange = (startIso, endIso, timeZone) => {
+  const startDay = formatShortDate(startIso, timeZone);
+  const endDay = formatShortDate(endIso, timeZone);
+  const endTime = formatClockTime(endIso, timeZone);
+  return `${startDay}, ${formatClockTime(startIso, timeZone)} to ${endDay === startDay ? endTime : `${endDay}, ${endTime}`}`;
+};
+
+// Scheduled planned downtimes, soonest first, for the "Upcoming planned downtime" card (task #30).
+// One stuck as "cancelling" is listed too, so an admin can press Cancel again. "saving" ones never are.
+const listUpcoming = (activations, timeZone) =>
+  Promise.all(
+    activations
+      .filter((item) => item.type === 'planned' && ['scheduled', 'cancelling'].includes(item.status))
+      .sort((a, b) => a.scheduledStart.localeCompare(b.scheduledStart))
+      .map(async (plan) => {
+        const acknowledgements = await listAcknowledgements(plan.id);
+        return {
+          id: plan.id,
+          name: plan.name,
+          whenText: formatTimeRange(plan.scheduledStart, plan.scheduledEnd, timeZone),
+          departmentCount: plan.departmentIds.length,
+          acknowledgedCount: acknowledgements.filter((item) => item.status === 'acknowledged').length,
+          isCancelling: plan.status === 'cancelling',
+        };
+      })
+  );
+
 // Everything the command board shows, for the downtime or drill that started most recently.
 // Scheduled (not started yet), recovering and closed ones are left out.
 // Asked once when the board opens. It only decides whether Start drill and Schedule downtime show;
@@ -157,7 +189,7 @@ resolver.define('getCommandBoard', async () => {
     // No drill can start while a downtime is active or still in recovery.
     // A scheduled planned downtime doesn't block it (to revisit in task #30).
     const anythingRunning = activations.some((item) => ['active', 'recovering'].includes(item.status));
-    return { activation: null, anythingRunning, loadedTime };
+    return { activation: null, anythingRunning, loadedTime, upcoming: await listUpcoming(activations, timeZone) };
   }
 
   const startedAt = Date.parse(activation.startedAt);
@@ -307,15 +339,8 @@ resolver.define('acknowledge', ({ payload, context }) =>
 const ADMIN_ONLY = 'Only Jira admins can schedule or cancel planned downtime.';
 
 // "21:50, Sat 12 Dec" on the hospital's clock
-const formatDayAndTime = (isoTime, timeZone) => {
-  const day = new Date(isoTime).toLocaleDateString('en-GB', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    timeZone,
-  });
-  return `${formatClockTime(isoTime, timeZone)}, ${day}`;
-};
+const formatDayAndTime = (isoTime, timeZone) =>
+  `${formatClockTime(isoTime, timeZone)}, ${formatShortDate(isoTime, timeZone)}`;
 
 // Turns a date ("2026-12-20") and time ("14:07") on the hospital's clock into a UTC time,
 // like "2026-12-20T06:07:00.000Z". Uses only what is built into Node, no extra package.
@@ -412,11 +437,15 @@ resolver.define('getScheduleOptions', async () => {
 // payload: { name (optional), systemIds, start: { date, time }, end: { date, time } }
 // Dates look like "2026-12-20" and times like "14:07", on the hospital's clock.
 // Returns { ok: true, id }, or { error, field } for something the admin can fix on the form
-// (field is 'systems', 'start' or 'end'), or { error } when they aren't allowed.
+// (field is 'name', 'systems', 'start' or 'end'), or { error } when they aren't allowed.
 resolver.define('scheduleDowntime', async ({ payload, context }) => {
   if (!(await isJiraAdmin())) return { error: ADMIN_ONLY };
   const { timeZone } = (await getSettings()) ?? demoHospital.settings;
   const formatDay = (isoTime) => formatDayAndTime(isoTime, timeZone);
+
+  // A typed name is optional. Counted in characters, so an emoji counts as one.
+  const typedName = typeof payload?.name === 'string' ? payload.name.trim() : '';
+  if ([...typedName].length > 80) return { field: 'name', error: 'Keep the name to 80 characters or fewer.' };
 
   // Systems: at least one, and each must still exist
   const systemIds = [...new Set(Array.isArray(payload?.systemIds) ? payload.systemIds.map(String) : [])];
@@ -465,7 +494,6 @@ resolver.define('scheduleDowntime', async ({ payload, context }) => {
     };
   }
 
-  const typedName = typeof payload?.name === 'string' ? payload.name.trim() : '';
   const activation = {
     type: 'planned',
     name: typedName || `${joinNames(systems.map((system) => system.name))} planned downtime`,
