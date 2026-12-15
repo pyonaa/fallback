@@ -44,6 +44,24 @@ export const formatClockTime = (isoTime, timeZone) =>
     timeZone,
   });
 
+// "12 Dec" on the hospital's clock
+const formatDayMonth = (isoTime, timeZone) =>
+  new Date(isoTime).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone });
+
+// "12 Dec, 18:40" on the hospital's clock
+const formatDateTime = (isoTime, timeZone) =>
+  `${formatDayMonth(isoTime, timeZone)}, ${formatClockTime(isoTime, timeZone)}`;
+
+// True when the time falls on today's date on the hospital's clock. "en-CA" writes dates as 2026-12-12.
+const isToday = (isoTime, timeZone) => {
+  const dayOf = (time) => new Date(time).toLocaleDateString('en-CA', { timeZone });
+  return dayOf(isoTime) === dayOf(Date.now());
+};
+
+// "18:40" for today, or "12 Dec, 18:40" for another day
+const formatTimeOrDate = (isoTime, timeZone) =>
+  isToday(isoTime, timeZone) ? formatClockTime(isoTime, timeZone) : formatDateTime(isoTime, timeZone);
+
 // "ICU", "ICU and Ward 3B", or "Emergency, ICU and Ward 3B"
 export const joinNames = (names) =>
   names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
@@ -78,14 +96,24 @@ export const findProcedures = async (systems, departmentId) => {
 const countText = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 // How a department acknowledged, in the board's words. Saving acknowledgements is task #28.
-// shortcut: other ways (agent, in advance) show only the name, until #28 and the agent decide their wording.
+// An advance acknowledgement (task #30) uses the words for where it came from (advanceFrom).
+// shortcut: the agent's acknowledgements show only the name, until the agent decides its wording.
 const ACKNOWLEDGED_HOW = { portal: 'from phone', board: 'recorded on the board' };
 
-const acknowledgedEventText = ({ name, acknowledgedBy, acknowledgedHow }) => {
+const acknowledgedEventText = ({ name, acknowledgedBy, acknowledgedHow, advanceFrom }) => {
+  if (acknowledgedHow === 'advance' && advanceFrom === 'portal') {
+    return `${name} acknowledged in advance from phone (${acknowledgedBy}).`;
+  }
+  if (acknowledgedHow === 'advance') return `${name} acknowledged in advance on the board for ${acknowledgedBy}.`;
   if (acknowledgedHow === 'portal') return `${name} acknowledged from phone (${acknowledgedBy}).`;
   if (acknowledgedHow === 'board') return `${name} acknowledged on the board for ${acknowledgedBy}.`;
   return `${name} acknowledged (${acknowledgedBy}).`;
 };
+
+// The note on an acknowledged card for an advance acknowledgement:
+// "Carla Dimaano · from phone, 18:20", or with the date, "Carla Dimaano · from phone, 12 Dec, 18:20"
+const advanceNote = (acknowledgement, when) =>
+  `${acknowledgement.acknowledgedBy} · ${ACKNOWLEDGED_HOW[acknowledgement.advanceFrom]}, ${when}`;
 
 // One row for departments that passed the deadline in the same 5-minute check, e.g.
 // "Ward 3B and ICU passed the deadline. Backup Miguel Soriano asked; ICU has no backup."
@@ -105,14 +133,29 @@ const escalationEventText = (group) => {
 };
 
 // The activity log, built from the times saved on the downtime and its departments. Newest first.
+// A planned downtime that hasn't started yet has no start event.
 const buildEvents = (activation, systemNames, departments) => {
-  const activated = `${countText(departments.length, 'department')} activated.`;
-  let startText = `Incident ${activation.incidentKey} raised for ${systemNames}. ${activated}`;
-  if (activation.type === 'drill') startText = `Drill started: ${systemNames}. ${activated}`;
-  // Planned downtimes come with task #30; this wording is a placeholder until then
-  if (activation.type === 'planned') startText = `Planned downtime started: ${systemNames}. ${activated}`;
+  const events = [];
 
-  const events = [{ at: activation.startedAt, text: startText }];
+  // The frontend shows "by" and the admin's name next to it (UI Kit's User component)
+  if (activation.type === 'planned') {
+    events.push({
+      at: activation.scheduledAt,
+      text: `Scheduled. ${countText(activation.departmentIds.length, 'department')} can acknowledge in advance.`,
+      scheduledByAccountId: activation.scheduledByAccountId,
+    });
+  }
+
+  if (activation.startedAt) {
+    const activated = `${countText(departments.length, 'department')} activated.`;
+    let startText = `Incident ${activation.incidentKey} raised for ${systemNames}. ${activated}`;
+    if (activation.type === 'drill') startText = `Drill started: ${systemNames}. ${activated}`;
+    if (activation.type === 'planned') {
+      const inAdvance = departments.filter((department) => department.acknowledgedHow === 'advance').length;
+      startText = `${activation.name} started. ${inAdvance} of ${countText(departments.length, 'department')} acknowledged in advance.`;
+    }
+    events.push({ at: activation.startedAt, text: startText });
+  }
 
   departments
     .filter((department) => department.acknowledgedAt)
@@ -168,13 +211,76 @@ const listUpcoming = (activations, timeZone) =>
       })
   );
 
+// One department on the board: its acknowledgement, its contacts and its procedures
+const loadDepartmentCard = async (acknowledgement, systems) => {
+  const { departmentId } = acknowledgement;
+  const department = await getDepartment(departmentId);
+  return {
+    ...acknowledgement,
+    id: departmentId,
+    name: department.name,
+    coordinator: department.coordinator,
+    backup: department.backup ?? null,
+    procedures: await findProcedures(systems, departmentId),
+  };
+};
+
+// The planned board (task #30): a scheduled planned downtime before it starts.
+// Nothing here is ever overdue, and nobody has been stood down yet.
+const buildPlannedBoard = async (plan, timeZone, now) => {
+  const systems = await loadSystems(plan);
+  const systemNames = joinNames(systems.map((system) => system.name));
+
+  const acknowledgements = await listAcknowledgements(plan.id);
+  const departments = await Promise.all(
+    acknowledgements.map(async (acknowledgement) => ({
+      ...(await loadDepartmentCard(acknowledgement, systems)),
+      // The lozenge shows the date ("12 Dec") and the note shows the time
+      acknowledgedLabel: acknowledgement.acknowledgedAt && formatDayMonth(acknowledgement.acknowledgedAt, timeZone),
+      acknowledgedNote:
+        acknowledgement.acknowledgedAt &&
+        advanceNote(acknowledgement, formatClockTime(acknowledgement.acknowledgedAt, timeZone)),
+      escalatedTime: null,
+    }))
+  );
+  departments.sort((a, b) => a.name.localeCompare(b.name));
+
+  const startDay = formatShortDate(plan.scheduledStart, timeZone);
+  const endDay = formatShortDate(plan.scheduledEnd, timeZone);
+  const endTime = formatClockTime(plan.scheduledEnd, timeZone);
+
+  return {
+    id: plan.id,
+    name: plan.name,
+    // Only when the name was typed, because the automatic name already says which systems
+    systemNames: plan.name === `${systemNames} planned downtime` ? null : systemNames,
+    whenText: formatTimeRange(plan.scheduledStart, plan.scheduledEnd, timeZone),
+    timeZone,
+    // Rounded up, so the last minute reads "1 min". 0 or less: the 5-minute check starts it any minute.
+    minutesUntilStart: Math.ceil((Date.parse(plan.scheduledStart) - now) / 60000),
+    durationMinutes: Math.round((Date.parse(plan.scheduledEnd) - Date.parse(plan.scheduledStart)) / 60000),
+    startTime: formatClockTime(plan.scheduledStart, timeZone),
+    // With the date when it ends on another day than it starts
+    recoveryTime: endDay === startDay ? endTime : `${endDay}, ${endTime}`,
+    // For the Cancel dialog
+    acknowledgedCount: departments.filter((department) => department.status === 'acknowledged').length,
+    departments,
+    events: buildEvents(plan, systemNames, departments).map((event) => ({
+      ...event,
+      time: formatDateTime(event.at, timeZone),
+    })),
+  };
+};
+
 // Everything the command board shows, for the downtime or drill that started most recently.
 // Scheduled (not started yet), recovering and closed ones are left out.
 // Asked once when the board opens. It only decides whether Start drill and Schedule downtime show;
 // the real check happens when those are built (#30, #36).
 resolver.define('checkAdmin', async () => ({ isAdmin: await isJiraAdmin() }));
 
-resolver.define('getCommandBoard', async () => {
+// payload: { planId } (optional) asks for the planned board of that downtime too.
+// It is only sent while nothing is active, and only while that downtime is still scheduled.
+resolver.define('getCommandBoard', async ({ payload }) => {
   // Same defaults as the Settings tab when nothing is saved yet
   const { ackDeadlineMinutes, timeZone } = (await getSettings()) ?? demoHospital.settings;
   const formatTime = (isoTime) => formatClockTime(isoTime, timeZone);
@@ -187,9 +293,20 @@ resolver.define('getCommandBoard', async () => {
   const activation = newestActive(activations);
   if (!activation) {
     // No drill can start while a downtime is active or still in recovery.
-    // A scheduled planned downtime doesn't block it (to revisit in task #30).
+    // A scheduled planned downtime doesn't block it.
     const anythingRunning = activations.some((item) => ['active', 'recovering'].includes(item.status));
-    return { activation: null, anythingRunning, loadedTime, upcoming: await listUpcoming(activations, timeZone) };
+    // A direct read, because a list can be a moment out of date (it may just have been cancelled)
+    const plan = typeof payload?.planId === 'string' ? await getActivation(payload.planId) : null;
+    return {
+      activation: null,
+      anythingRunning,
+      loadedTime,
+      upcoming: await listUpcoming(activations, timeZone),
+      plan:
+        plan?.type === 'planned' && plan.status === 'scheduled'
+          ? await buildPlannedBoard(plan, timeZone, now)
+          : null,
+    };
   }
 
   const startedAt = Date.parse(activation.startedAt);
@@ -201,25 +318,20 @@ resolver.define('getCommandBoard', async () => {
   const acknowledgements = await listAcknowledgements(activation.id);
   const departments = await Promise.all(
     acknowledgements.map(async (acknowledgement) => {
-      const { departmentId } = acknowledgement;
-      const department = await getDepartment(departmentId);
-      const procedures = await findProcedures(systems, departmentId);
-
+      const inAdvance = acknowledgement.acknowledgedHow === 'advance';
       return {
-        ...acknowledgement,
-        id: departmentId,
-        name: department.name,
-        coordinator: department.coordinator,
-        backup: department.backup ?? null,
+        ...(await loadDepartmentCard(acknowledgement, systems)),
         // The 5-minute check can run late, so a department still waiting after the deadline counts as overdue
         status:
           acknowledgement.status === 'waiting' && now >= deadlineAt ? 'overdue' : acknowledgement.status,
-        acknowledgedTime: formatTime(acknowledgement.acknowledgedAt),
-        acknowledgedNote: [acknowledgement.acknowledgedBy, ACKNOWLEDGED_HOW[acknowledgement.acknowledgedHow]]
-          .filter(Boolean)
-          .join(' · '),
+        // A planned downtime's advance acknowledgements show "In advance" instead of a time
+        acknowledgedLabel: inAdvance ? 'In advance' : formatTime(acknowledgement.acknowledgedAt),
+        acknowledgedNote: inAdvance
+          ? advanceNote(acknowledgement, formatDateTime(acknowledgement.acknowledgedAt, timeZone))
+          : [acknowledgement.acknowledgedBy, ACKNOWLEDGED_HOW[acknowledgement.acknowledgedHow]]
+              .filter(Boolean)
+              .join(' · '),
         escalatedTime: formatTime(acknowledgement.escalatedAt),
-        procedures,
       };
     })
   );
@@ -231,6 +343,7 @@ resolver.define('getCommandBoard', async () => {
       id: activation.id,
       type: activation.type,
       incidentKey: activation.incidentKey ?? null,
+      name: activation.name ?? null, // planned downtimes only
       systemNames,
       startedTime: formatTime(activation.startedAt),
     },
@@ -243,7 +356,8 @@ resolver.define('getCommandBoard', async () => {
     departments,
     events: buildEvents(activation, systemNames, departments).map((event) => ({
       ...event,
-      time: formatTime(event.at),
+      // A planned downtime's log goes back to before it started, so other days show their date
+      time: activation.type === 'planned' ? formatTimeOrDate(event.at, timeZone) : formatTime(event.at),
     })),
   };
 });
@@ -277,43 +391,56 @@ const canAcknowledge = async (activation, department, accountId) => {
   return data.permissions?.EDIT_ISSUES?.havePermission === true;
 };
 
+const CANCELLED = 'This downtime was cancelled.';
+
 // Saves an acknowledgement after the checks the board and the portal share. Only the first one counts.
 // whoIsAcknowledging(activation, department) gives the name to save as acknowledgedBy,
 // or nothing if this person isn't allowed. how is 'board' or 'portal'.
+// A planned downtime that hasn't started yet can be acknowledged in advance (task #30):
+// that saves acknowledgedHow 'advance', and advanceFrom 'board' or 'portal'.
 // Returns { ok: true }, { error } (shown to the person), or
 // { alreadyAcknowledged: { by, time } } when someone else was first.
 export const acknowledgeFor = async ({ activationId, departmentId, accountId, how, whoIsAcknowledging }) => {
   const activation = activationId && (await getActivation(activationId));
-  if (activation?.status !== 'active') return { error: 'This downtime is no longer active.' };
+  // Gone, or being cancelled right now
+  if (!activation || activation.status === 'cancelling') return { error: CANCELLED };
+  if (!['active', 'scheduled'].includes(activation.status)) return { error: 'This downtime is no longer active.' };
 
   const current = await getAcknowledgement(activationId, departmentId);
-  if (!current) throw new Error(`${departmentId} isn't part of ${activationId}`);
+  if (!current) {
+    // A cancel deletes a planned downtime's acknowledgements before the downtime itself
+    if (activation.type === 'planned') return { error: CANCELLED };
+    throw new Error(`${departmentId} isn't part of ${activationId}`);
+  }
   const department = await getDepartment(departmentId);
   const acknowledgedBy = await whoIsAcknowledging(activation, department);
   if (!acknowledgedBy) return { error: NOT_ALLOWED };
 
   const { timeZone } = (await getSettings()) ?? demoHospital.settings;
-  // Tells the person who acknowledged first, and when
+  // Tells the person who acknowledged first, and when ("18:20", or "12 Dec, 18:20" if not today)
   const answerFor = (record) => {
-    if (record?.status === 'acknowledged') {
+    if (!record) return { error: CANCELLED }; // the cancel deleted it during the press
+    if (record.status === 'acknowledged') {
       return {
         alreadyAcknowledged: {
           by: record.acknowledgedBy,
-          time: formatClockTime(record.acknowledgedAt, timeZone),
+          time: formatTimeOrDate(record.acknowledgedAt, timeZone),
         },
       };
     }
-    if (record?.status === 'stood down') return { error: 'This department has been stood down.' };
-    throw new Error(`${activationId}:${departmentId} can't be acknowledged (${record?.status})`);
+    if (record.status === 'stood down') return { error: 'This department has been stood down.' };
+    throw new Error(`${activationId}:${departmentId} can't be acknowledged (${record.status})`);
   };
 
   // Only waiting and overdue departments can be acknowledged
   if (!['waiting', 'overdue'].includes(current.status)) return answerFor(current);
 
+  const inAdvance = activation.status === 'scheduled';
   const result = await acknowledgeDepartment(current, {
     acknowledgedAt: new Date().toISOString(),
     acknowledgedBy,
-    acknowledgedHow: how,
+    acknowledgedHow: inAdvance ? 'advance' : how,
+    ...(inAdvance && { advanceFrom: how }),
     recordedByAccountId: accountId,
   });
   return result.saved ? { ok: true } : answerFor(result.previous);
