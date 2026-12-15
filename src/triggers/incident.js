@@ -1,14 +1,20 @@
-// Starts a downtime when a Jira incident affects one of the hospital's systems (task #25).
+// Starts a downtime when a Jira incident affects one of the hospital's systems (task #25),
+// and starts its recovery when the incident is resolved (task #31).
 // Forge runs this in the background each time an issue is created or updated (see manifest.yml).
 
 import api, { route } from '@forge/api';
 import {
   createAcknowledgement,
   createActivation,
+  createRecoveryTask,
   getActivation,
+  getSettings,
+  listAcknowledgements,
   listMappings,
   listSystems,
+  saveActivation,
 } from '../storage';
+import demoHospital from '../demo/demo-hospital.json';
 
 // Exact names only: "[System] Post-incident review" also has affected services,
 // but it must not start a downtime. Renamed or translated types aren't recognised.
@@ -36,12 +42,56 @@ const getServiceIds = (issue) =>
     .flatMap((fieldId) => issue.fields[fieldId] ?? [])
     .map((service) => service.id);
 
+// Ends a downtime and starts its recovery (task #31): one back-entry task per department,
+// with the deadline from Settings. Stood-down departments get no task.
+// Planned downtimes (#30) and drills (#36) call this too, when they end.
+export const startRecovery = async (activation) => {
+  // Same defaults as the Settings tab when nothing is saved yet
+  const { backEntryDeadlineHours } = (await getSettings()) ?? demoHospital.settings;
+  const endedAt = new Date().toISOString();
+  const deadline = new Date(Date.parse(endedAt) + backEntryDeadlineHours * 60 * 60 * 1000).toISOString();
+
+  const departments = (await listAcknowledgements(activation.id)).filter(
+    (acknowledgement) => acknowledgement.status !== 'stood down'
+  );
+  // null counts mean nobody has logged anything yet ("Not started")
+  await Promise.all(
+    departments.map(({ departmentId }) =>
+      createRecoveryTask({
+        activationId: activation.id,
+        departmentId,
+        formsEntered: null,
+        formsTotal: null,
+        deadline,
+        doneAt: null,
+      })
+    )
+  );
+
+  // The downtime is saved last, like when it starts: if a task fails to save,
+  // the next update to the incident runs this again and fills in what is missing.
+  // With every department stood down there is nothing to recover, so it closes straight away.
+  await saveActivation({
+    ...activation,
+    endedAt,
+    status: departments.length > 0 ? 'recovering' : 'closed',
+  });
+  console.log(`${activation.id}: recovery started for`, departments.map(({ departmentId }) => departmentId));
+};
+
 export const handleIncident = async (event) => {
   const incidentKey = event.issue.key;
 
-  // This incident already started a downtime, so there is nothing left to do.
-  // Services added to the incident later are not picked up.
-  if (await getActivation(incidentKey)) return;
+  // This incident already started a downtime. Services added to it later are not picked up.
+  // The only thing left to watch for is the incident being resolved.
+  // Reopening a resolved incident doesn't restart the downtime; recovery carries on.
+  const existing = await getActivation(incidentKey);
+  if (existing) {
+    if (existing.status !== 'active') return;
+    const current = await readIssue(incidentKey);
+    if (current.fields.status.statusCategory.key === 'done') await startRecovery(existing);
+    return;
+  }
 
   const issue = await readIssue(incidentKey);
   if (!INCIDENT_TYPES.includes(issue.fields.issuetype.name.toLowerCase())) return;
