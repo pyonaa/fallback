@@ -7,9 +7,11 @@ import ForgeReconciler, {
   Badge,
   Box,
   Button,
+  DatePicker,
   DynamicTable,
   ErrorMessage,
   Heading,
+  HelperMessage,
   Inline,
   Label,
   List,
@@ -22,11 +24,14 @@ import ForgeReconciler, {
   ModalHeader,
   ModalTitle,
   ModalTransition,
+  RequiredAsterisk,
   SectionMessage,
+  Select,
   Spinner,
   Stack,
   Text,
   Textfield,
+  TimePicker,
   xcss,
 } from '@forge/react';
 import { invoke, router } from '@forge/bridge';
@@ -70,6 +75,22 @@ const blueTile = xcss({ ...tileSize, backgroundColor: 'color.background.brand.bo
 const segmentSize = { flexGrow: 1, width: '0', height: '6px', borderRadius: 'radius.full' };
 const filledSegment = xcss({ ...segmentSize, backgroundColor: 'elevation.surface' });
 const emptySegment = xcss({ ...segmentSize, backgroundColor: 'color.background.accent.blue.subtle' });
+
+// "Upcoming planned downtime" card: one light-blue box per downtime, with a PLANNED badge
+// and one segment per department (filled once it has acknowledged in advance)
+// Less padding on a phone (narrower than 480 px), so "Cancel downtime" fits, like the portal's tiles
+const upcomingBox = xcss({
+  backgroundColor: 'color.background.accent.blue.subtlest',
+  padding: 'space.100',
+  borderRadius: 'radius.xlarge',
+  '@media (min-width: 30rem)': { padding: 'space.200' },
+});
+const plannedBadge = xcss({ ...stateBadgeBase, backgroundColor: 'color.background.accent.teal.bolder' });
+const advanceSegment = xcss({ ...segmentSize, backgroundColor: 'color.background.brand.bold' });
+const notYetSegment = xcss({ ...segmentSize, backgroundColor: 'color.background.accent.blue.subtler' });
+
+// Schedule form: the date and the time share a row, on a phone too
+const halfRow = xcss({ flexGrow: 1, width: '0' });
 
 // Status lanes and department cards
 const laneStyle = xcss({
@@ -175,15 +196,15 @@ const StateBadge = ({ isDrill }) => (
   </Box>
 );
 
-const Header = ({ activation, isAdmin, anythingRunning }) => (
+const Header = ({ activation, isAdmin, anythingRunning, onSchedule }) => (
   <Inline spread="space-between" alignBlock="center" space="space.150" shouldWrap>
     <Inline space="space.150" alignBlock="center">
       <Heading as="h1">Command board</Heading>
       {activation && <StateBadge isDrill={activation.type === 'drill'} />}
     </Inline>
     <Inline space="space.100" alignBlock="start" shouldWrap>
-      {/* These buttons don't do anything yet: planned downtime is task #30, drills are task #36 */}
-      {!activation && isAdmin && <Button>Schedule downtime</Button>}
+      {/* Start drill and End drill don't do anything yet: drills are task #36 */}
+      {!activation && isAdmin && <Button onClick={onSchedule}>Schedule downtime</Button>}
       {!activation && isAdmin && (
         <Stack space="space.050">
           <Button appearance="primary" isDisabled={anythingRunning}>
@@ -691,6 +712,401 @@ const RecoveryModal = ({ editing, setEditing, counts, onSave }) => (
   </Modal>
 );
 
+// ----- Schedule downtime form (task #30) -----
+
+// "Lab orders", "Lab orders and Pharmacy", or "Lab orders, Pharmacy and Radiology", like the backend
+const joinNames = (names) =>
+  names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+
+const emptyForm = { name: '', systems: [], startDate: '', startTime: '', endDate: '', endTime: '' };
+
+// A date and a time side by side, also on a phone. Both are marked invalid when the error is about this row.
+// The date shows as "20 Dec 2026", but the pickers still give back "2026-12-20" and "14:07".
+// The time uses a 24-hour clock and can be typed, like 14:07.
+const DateAndTime = ({ id, timeLabel, date, time, isInvalid, onDateChange, onTimeChange }) => (
+  <Inline space="space.100">
+    <Box xcss={halfRow}>
+      <DatePicker
+        id={`${id}-date`}
+        value={date}
+        isInvalid={isInvalid}
+        dateFormat="D MMM YYYY"
+        onChange={onDateChange}
+      />
+    </Box>
+    <Box xcss={halfRow}>
+      <TimePicker
+        label={timeLabel}
+        value={time}
+        isInvalid={isInvalid}
+        timeIsEditable
+        timeFormat="HH:mm"
+        placeholder="14:00"
+        onChange={onTimeChange}
+      />
+    </Box>
+  </Inline>
+);
+
+// The pop-up form behind "Schedule downtime". It loads the systems and their departments when it opens.
+// onSaved runs after a successful save; it closes the form and reloads the board.
+const ScheduleForm = ({ onClose, onSaved }) => {
+  const [options, setOptions] = useState(null); // { timeZone, systems } once loaded
+  const [loadError, setLoadError] = useState(null);
+  const [form, setForm] = useState(emptyForm);
+  const [fieldError, setFieldError] = useState(null); // { field, error } for a field the admin can fix
+  const [formError, setFormError] = useState(null); // a problem that isn't about one field
+  const [saving, setSaving] = useState(false);
+
+  // "invoke" calls getScheduleOptions in src/resolvers/index.js
+  const loadOptions = useCallback(() => {
+    setLoadError(null);
+    invoke('getScheduleOptions')
+      .then((result) => (result.error ? setLoadError(result.error) : setOptions(result)))
+      .catch((error) => {
+        console.error("Couldn't load the systems:", error);
+        setLoadError("Couldn't load the systems. Check your connection and try again.");
+      });
+  }, []);
+
+  useEffect(() => {
+    loadOptions();
+  }, [loadOptions]);
+
+  // Changes the form, and clears the error shown under the field that changed
+  const update = (field, changes) => {
+    setForm((current) => ({ ...current, ...changes }));
+    if (fieldError?.field === field) setFieldError(null);
+  };
+
+  const save = async () => {
+    setSaving(true);
+    setFieldError(null);
+    setFormError(null);
+    try {
+      // "invoke" calls scheduleDowntime in src/resolvers/index.js
+      const result = await invoke('scheduleDowntime', {
+        name: form.name,
+        systemIds: form.systems.map((option) => option.value),
+        start: { date: form.startDate, time: form.startTime },
+        end: { date: form.endDate, time: form.endTime },
+      });
+      if (result.ok) {
+        await onSaved(); // the form closes here, so nothing below should run
+        return;
+      }
+      if (result.field) setFieldError(result);
+      else setFormError(result.error);
+    } catch (error) {
+      // Everything typed stays in the form, so the admin can just press Schedule again
+      console.error("Couldn't save the planned downtime:", error);
+      setFormError("Couldn't save the downtime. Check your connection and try again.");
+    }
+    setSaving(false);
+  };
+
+  const errorFor = (field) => (fieldError?.field === field ? fieldError.error : null);
+
+  // The chosen systems, and the departments they reach. A department shared by two systems counts once.
+  const chosenSystems = options
+    ? form.systems.map((option) => options.systems.find((system) => system.id === option.value)).filter(Boolean)
+    : [];
+  const reachedById = new Map();
+  chosenSystems.forEach((system) => system.departments.forEach((department) => reachedById.set(department.id, department)));
+  const reached = [...reachedById.values()].sort((a, b) => a.name.localeCompare(b.name));
+  const nobodyToReach = chosenSystems.length > 0 && reached.length === 0;
+  const timesFilledIn = form.startDate && form.startTime && form.endDate && form.endTime;
+
+  // The automatic name follows the chosen systems
+  const nameHelp =
+    chosenSystems.length > 0
+      ? `If left empty: "${joinNames(chosenSystems.map((system) => system.name))} planned downtime".`
+      : "If left empty, it's named after the chosen systems.";
+
+  const departmentRows = reached.map((department) => ({
+    key: department.id,
+    cells: [
+      { key: 'department', content: department.name },
+      {
+        key: 'coordinator',
+        content: department.coordinator ? (
+          // "span" avoids the extra space Jira puts above a second paragraph
+          <Stack space="space.025">
+            <Text as="span">{department.coordinator.name}</Text>
+            {department.coordinator.extension && (
+              <Text as="span" size="small" color="color.text.subtle">
+                {`ext ${department.coordinator.extension}`}
+              </Text>
+            )}
+          </Stack>
+        ) : (
+          'None set up'
+        ),
+      },
+    ],
+  }));
+
+  let body = <Spinner label="Loading the systems" />;
+  if (loadError) {
+    body = (
+      <SectionMessage appearance="error">
+        <Stack space="space.150" alignInline="start">
+          <Text>{loadError}</Text>
+          <Button onClick={loadOptions}>Try again</Button>
+        </Stack>
+      </SectionMessage>
+    );
+  } else if (options) {
+    body = (
+      <Stack space="space.200">
+        <Text color="color.text.subtle">Book a planned outage so departments can get ready.</Text>
+
+        <Stack space="space.050">
+          <Label labelFor="schedule-name">Name (optional)</Label>
+          <Textfield
+            id="schedule-name"
+            value={form.name}
+            isInvalid={Boolean(errorFor('name'))}
+            onChange={(event) => update('name', { name: event.target.value })}
+          />
+          <HelperMessage>{`${nameHelp} Shown on the command board and portal banners. No patient details.`}</HelperMessage>
+          {errorFor('name') && <ErrorMessage>{errorFor('name')}</ErrorMessage>}
+        </Stack>
+
+        <Stack space="space.050">
+          <Label labelFor="schedule-systems">
+            Systems
+            <RequiredAsterisk />
+          </Label>
+          <Select
+            inputId="schedule-systems"
+            isMulti
+            options={options.systems.map((system) => ({ label: system.name, value: system.id }))}
+            value={form.systems}
+            isInvalid={Boolean(errorFor('systems'))}
+            onChange={(chosen) => update('systems', { systems: chosen ?? [] })}
+          />
+          {errorFor('systems') && <ErrorMessage>{errorFor('systems')}</ErrorMessage>}
+        </Stack>
+
+        <Stack space="space.050">
+          <Label labelFor="schedule-start-date">
+            Starts
+            <RequiredAsterisk />
+          </Label>
+          <DateAndTime
+            id="schedule-start"
+            timeLabel="Start time"
+            date={form.startDate}
+            time={form.startTime}
+            isInvalid={Boolean(errorFor('start'))}
+            onDateChange={(value) => update('start', { startDate: value })}
+            onTimeChange={(value) => update('start', { startTime: value })}
+          />
+          {errorFor('start') && <ErrorMessage>{errorFor('start')}</ErrorMessage>}
+        </Stack>
+
+        <Stack space="space.050">
+          <Label labelFor="schedule-end-date">
+            Ends
+            <RequiredAsterisk />
+          </Label>
+          <DateAndTime
+            id="schedule-end"
+            timeLabel="End time"
+            date={form.endDate}
+            time={form.endTime}
+            isInvalid={Boolean(errorFor('end'))}
+            onDateChange={(value) => update('end', { endDate: value })}
+            onTimeChange={(value) => update('end', { endTime: value })}
+          />
+          {errorFor('end') && <ErrorMessage>{errorFor('end')}</ErrorMessage>}
+        </Stack>
+
+        <Text size="small" color="color.text.subtle">
+          {`Times are in the hospital's time zone, ${options.timeZone} (set in Fallback setup).`}
+        </Text>
+
+        {reached.length > 0 && (
+          <Stack space="space.100">
+            <Heading as="h3" size="small">
+              {`This will reach ${countText(reached.length, 'department')}`}
+            </Heading>
+            <DynamicTable
+              head={{
+                cells: [
+                  { key: 'department', content: 'Department' },
+                  { key: 'coordinator', content: 'Coordinator' },
+                ],
+              }}
+              rows={departmentRows}
+            />
+          </Stack>
+        )}
+        {nobodyToReach && (
+          <SectionMessage appearance="information">
+            <Text>No departments are mapped to these systems, so there is nobody to reach.</Text>
+          </SectionMessage>
+        )}
+
+        {timesFilledIn && (
+          <SectionMessage appearance="information">
+            <Text>
+              {`Departments can acknowledge in advance from the portal. Fallback starts the downtime by itself at ${form.startTime}, and recovery starts at ${form.endTime}.`}
+            </Text>
+          </SectionMessage>
+        )}
+
+        {formError && (
+          <SectionMessage appearance="error">
+            <Text>{formError}</Text>
+          </SectionMessage>
+        )}
+      </Stack>
+    );
+  }
+
+  return (
+    <Modal width="medium" onClose={onClose}>
+      <ModalHeader>
+        <ModalTitle>Schedule downtime</ModalTitle>
+      </ModalHeader>
+      <ModalBody>{body}</ModalBody>
+      <ModalFooter>
+        <Button appearance="subtle" onClick={onClose}>
+          Cancel
+        </Button>
+        {/* While saving it shows a spinner and can't be pressed again */}
+        <LoadingButton
+          appearance="primary"
+          isLoading={saving}
+          isDisabled={!options || nobodyToReach}
+          onClick={save}
+        >
+          Schedule
+        </LoadingButton>
+      </ModalFooter>
+    </Modal>
+  );
+};
+
+// ----- Cancel a scheduled downtime (task #30) -----
+
+// "The portal banners go away, and the 3 advance acknowledgements are cleared."
+const cancelText = (count) => {
+  if (count === 0) return 'The portal banners go away.';
+  const acknowledgements = count === 1 ? 'acknowledgement is' : 'acknowledgements are';
+  return `The portal banners go away, and the ${count} advance ${acknowledgements} cleared.`;
+};
+
+// Asks before cancelling. plan is one item of the board's "upcoming" list: { id, name, acknowledgedCount }.
+// onCancelled runs after a successful cancel; it closes the dialog and reloads the board.
+const CancelDowntimeDialog = ({ plan, onClose, onCancelled }) => {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(null);
+
+  const cancel = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      // "invoke" calls cancelDowntime in src/resolvers/index.js
+      const result = await invoke('cancelDowntime', { activationId: plan.id });
+      if (result.ok) {
+        await onCancelled(); // the dialog closes here, so nothing below should run
+        return;
+      }
+      setError(result.error); // for example: it has already started
+    } catch (failure) {
+      console.error("Couldn't cancel the planned downtime:", failure);
+      setError("Couldn't cancel the downtime. Check your connection and try again.");
+    }
+    setSaving(false);
+  };
+
+  return (
+    <Modal width="small" onClose={onClose}>
+      <ModalHeader>
+        <ModalTitle>{`Cancel ${plan.name}?`}</ModalTitle>
+      </ModalHeader>
+      <ModalBody>
+        <Stack space="space.150">
+          <Text>{cancelText(plan.acknowledgedCount)}</Text>
+          <Text size="small" color="color.text.subtle">
+            Scheduled downtime can't be edited. To change the times, cancel it and schedule it again.
+          </Text>
+          {error && (
+            <SectionMessage appearance="error">
+              <Text>{error}</Text>
+            </SectionMessage>
+          )}
+        </Stack>
+      </ModalBody>
+      <ModalFooter>
+        <Button appearance="subtle" onClick={onClose}>
+          Keep it scheduled
+        </Button>
+        <LoadingButton appearance="primary" isLoading={saving} onClick={cancel}>
+          Cancel downtime
+        </LoadingButton>
+      </ModalFooter>
+    </Modal>
+  );
+};
+
+// ----- Upcoming planned downtime (task #30) -----
+
+const UpcomingPlan = ({ plan, isAdmin, onCancel }) => (
+  <Box xcss={upcomingBox}>
+    <Stack space="space.100">
+      {/* On a narrow screen the badge wraps under the name instead of sticking out */}
+      <Inline spread="space-between" alignBlock="center" space="space.100" rowSpace="space.050" shouldWrap>
+        <Text weight="bold">{plan.name}</Text>
+        <Box xcss={plannedBadge}>
+          <Text size="small" weight="bold" color="color.text.inverse">
+            PLANNED
+          </Text>
+        </Box>
+      </Inline>
+      {/* "span" avoids the extra space Jira puts above a second paragraph */}
+      <Text as="span" size="small" color="color.text.subtle">
+        {`${plan.whenText} · ${countText(plan.departmentCount, 'department')}`}
+      </Text>
+      {/* One segment per department; those that acknowledged in advance are filled in */}
+      <Inline space="space.050">
+        {Array.from({ length: plan.departmentCount }, (_, index) => (
+          <Box key={index} xcss={index < plan.acknowledgedCount ? advanceSegment : notYetSegment} />
+        ))}
+      </Inline>
+      <Inline spread="space-between" alignBlock="center" space="space.100" shouldWrap>
+        <Text size="small">
+          {plan.isCancelling
+            ? `Cancelling didn't finish. ${isAdmin ? 'Press Cancel downtime to try again.' : 'A Jira admin can try again.'}`
+            : `${plan.acknowledgedCount} of ${plan.departmentCount} acknowledged in advance`}
+        </Text>
+        {isAdmin && (
+          <Button appearance="subtle" onClick={() => onCancel(plan)}>
+            Cancel downtime
+          </Button>
+        )}
+      </Inline>
+    </Stack>
+  </Box>
+);
+
+// Soonest first (the backend sorts them). Everyone who can open the board sees it; only admins can cancel.
+const UpcomingCard = ({ upcoming, isAdmin, onCancel }) => (
+  <Box xcss={whiteCard}>
+    <Stack space="space.150">
+      <Heading as="h2" size="small">
+        Upcoming planned downtime
+      </Heading>
+      {upcoming.map((plan) => (
+        <UpcomingPlan key={plan.id} plan={plan} isAdmin={isAdmin} onCancel={onCancel} />
+      ))}
+    </Stack>
+  </Box>
+);
+
 // ----- The page -----
 
 const App = () => {
@@ -702,6 +1118,8 @@ const App = () => {
   const [editing, setEditing] = useState(null); // the open back-entry pop-up (see RecoveryModal), or null
   // What is typed in the pop-up. A "ref" is remembered without redrawing the page.
   const counts = useRef({ formsEntered: '', formsTotal: '' });
+  const [isScheduleOpen, setIsScheduleOpen] = useState(false); // the Schedule downtime form
+  const [cancelPlan, setCancelPlan] = useState(null); // the planned downtime whose Cancel dialog is open
 
   // Asked once when the page opens, not on every refresh.
   // If Jira can't answer, the admin buttons stay hidden but the board still works.
@@ -827,14 +1245,53 @@ const App = () => {
     </SectionMessage>
   );
 
+  // The pop-ups. They are part of both page layouts below, so an open form isn't lost
+  // if a downtime starts while someone is typing.
+  const dialogs = (
+    <>
+      <ModalTransition>
+        {isScheduleOpen && (
+          <ScheduleForm
+            onClose={() => setIsScheduleOpen(false)}
+            onSaved={async () => {
+              setIsScheduleOpen(false);
+              await load();
+            }}
+          />
+        )}
+      </ModalTransition>
+      <ModalTransition>
+        {cancelPlan && (
+          <CancelDowntimeDialog
+            plan={cancelPlan}
+            onClose={() => setCancelPlan(null)}
+            onCancelled={async () => {
+              setCancelPlan(null);
+              await load();
+            }}
+          />
+        )}
+      </ModalTransition>
+    </>
+  );
+
   if (!board.activation) {
     return (
       <Page>
         {refreshWarning}
-        <Header activation={null} isAdmin={isAdmin} anythingRunning={board.anythingRunning} />
+        <Header
+          activation={null}
+          isAdmin={isAdmin}
+          anythingRunning={board.anythingRunning}
+          onSchedule={() => setIsScheduleOpen(true)}
+        />
         <Box xcss={whiteCard}>
           <Text>No active downtime</Text>
         </Box>
+        {board.upcoming.length > 0 && (
+          <UpcomingCard upcoming={board.upcoming} isAdmin={isAdmin} onCancel={setCancelPlan} />
+        )}
+        {dialogs}
       </Page>
     );
   }
@@ -924,6 +1381,7 @@ const App = () => {
         </Box>
       </Inline>
       <StoodDownGroup departments={stoodDown} />
+      {dialogs}
     </Page>
   );
 };

@@ -102,6 +102,30 @@ const saveIfNew = async (key, value) => {
 // Returns true if it was saved, or false if that activation already exists.
 export const createActivation = (activation) => saveIfNew(activationKey(activation.id), activation);
 
+export const deleteActivation = (activationId) => kvs.delete(activationKey(activationId));
+
+// Saves changes to an activation, but only if its status is still expectedStatus.
+// Returns true only for the call that changed it, so if the 5-minute check and a cancel
+// (or two checks) act at the same moment, exactly one of them wins.
+// Works like markOverdue: it saves and gets back the record it replaced.
+export const updateActivationIfStatus = async (activation, expectedStatus, changes) => {
+  const key = activationKey(activation.id);
+  // PREVIOUS makes Forge give back the value that this save replaced
+  const replaced = await kvs.set(
+    key,
+    { ...activation, ...changes },
+    { keyPolicy: 'OVERRIDE', returnValue: 'PREVIOUS' }
+  );
+  const previous = replaced?.value;
+  if (previous?.status === expectedStatus) return true;
+
+  // Someone else changed it first, so put their record back.
+  // If the record had been deleted in the meantime (cancelled), delete ours too.
+  if (previous) await kvs.set(key, previous);
+  else await kvs.delete(key);
+  return false;
+};
+
 // ----- Acknowledgements: { activationId, departmentId, ... } -----
 
 export const saveAcknowledgement = (acknowledgement) =>
@@ -119,6 +143,8 @@ export const createAcknowledgement = (acknowledgement) =>
 export const getAcknowledgement = (activationId, departmentId) =>
   kvs.get(acknowledgementKey(activationId, departmentId));
 export const listAcknowledgements = (activationId) => listValues(acknowledgementKey(activationId));
+export const deleteAcknowledgement = (activationId, departmentId) =>
+  kvs.delete(acknowledgementKey(activationId, departmentId));
 
 // Marks a waiting department as overdue. escalatedAt is the time it was marked.
 // Returns true only for the call that changed it from "waiting", so if the 5-minute check

@@ -5,12 +5,14 @@
 import api, { route } from '@forge/api';
 import {
   getAcknowledgement,
+  getActivation,
   getDepartment,
   getSettings,
   getSystem,
   listAcknowledgements,
   listActivations,
   markOverdue,
+  updateActivationIfStatus,
 } from '../storage';
 import demoHospital from '../demo/demo-hospital.json';
 
@@ -137,8 +139,42 @@ const escalateLateDepartments = async () => {
   }
 };
 
+// ----- Planned downtime (task #30) -----
+
+// Starts every scheduled planned downtime whose start time has passed.
+// Departments that acknowledged in advance stay acknowledged. The others get the normal
+// deadline, counted from now, when it really started, not from the planned start time.
+const startDuePlannedDowntimes = async () => {
+  const due = (await listActivations()).filter(
+    (activation) => activation.status === 'scheduled' && Date.now() >= Date.parse(activation.scheduledStart)
+  );
+
+  for (const listed of due) {
+    try {
+      // The list can be a moment out of date (it may have been cancelled), so read it again
+      const activation = await getActivation(listed.id);
+      if (activation?.status !== 'scheduled') continue;
+      // Only one run wins if two checks, or a check and a cancel, act at the same moment
+      const started = await updateActivationIfStatus(activation, 'scheduled', {
+        status: 'active',
+        startedAt: new Date().toISOString(),
+      });
+      if (started) console.log(`${activation.id}: planned downtime started`);
+    } catch (error) {
+      // Log it and carry on, so one problem doesn't stop the other downtimes
+      console.error(`${listed.id}: couldn't start planned downtime:`, error);
+    }
+  }
+};
+
 // Forge allows only one 5-minute trigger per app, so planned downtime (task #30)
 // also has to start from here.
 export const handleFiveMinuteCheck = async () => {
+  // Its own try/catch, so a problem starting planned downtimes never stops the escalation below
+  try {
+    await startDuePlannedDowntimes();
+  } catch (error) {
+    console.error("Couldn't check for planned downtimes to start:", error);
+  }
   await escalateLateDepartments();
 };
