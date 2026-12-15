@@ -315,8 +315,19 @@ const buildPlannedBoard = async (plan, timeZone, now) => {
 // the real check happens when those are built (#30, #36).
 resolver.define('checkAdmin', async () => ({ isAdmin: await isJiraAdmin() }));
 
+// The "upcoming" list, and the planned board of planId if it is still scheduled (or null)
+const loadPlanned = async (activations, planId, timeZone, now) => {
+  // A direct read, because a list can be a moment out of date (it may just have been cancelled)
+  const plan = typeof planId === 'string' ? await getActivation(planId) : null;
+  return {
+    upcoming: await listUpcoming(activations, timeZone),
+    plan: plan?.type === 'planned' && plan.status === 'scheduled' ? await buildPlannedBoard(plan, timeZone, now) : null,
+  };
+};
+
 // payload: { planId } (optional) asks for the planned board of that downtime too.
-// It is only sent while nothing is active, and only while that downtime is still scheduled.
+// "upcoming" and "plan" are only sent while nothing is active (nothing at all, or a downtime in recovery),
+// and the plan only while that downtime is still scheduled.
 resolver.define('getCommandBoard', async ({ payload }) => {
   // Same defaults as the Settings tab when nothing is saved yet
   const { ackDeadlineMinutes, timeZone } = (await getSettings()) ?? demoHospital.settings;
@@ -332,17 +343,11 @@ resolver.define('getCommandBoard', async ({ payload }) => {
     // No drill can start while a downtime is active or still in recovery.
     // A scheduled planned downtime doesn't block it.
     const anythingRunning = activations.some((item) => ['active', 'recovering'].includes(item.status));
-    // A direct read, because a list can be a moment out of date (it may just have been cancelled)
-    const plan = typeof payload?.planId === 'string' ? await getActivation(payload.planId) : null;
     return {
       activation: null,
       anythingRunning,
       loadedTime,
-      upcoming: await listUpcoming(activations, timeZone),
-      plan:
-        plan?.type === 'planned' && plan.status === 'scheduled'
-          ? await buildPlannedBoard(plan, timeZone, now)
-          : null,
+      ...(await loadPlanned(activations, payload?.planId, timeZone, now)),
     };
   }
 
@@ -415,6 +420,8 @@ resolver.define('getCommandBoard', async ({ payload }) => {
       // A planned downtime's log goes back to before it started, so other days show their date
       time: activation.type === 'planned' ? formatTimeOrDate(event.at, timeZone) : formatTime(event.at),
     })),
+    // Recovery can last a day, so admins can still see, open and cancel planned downtimes meanwhile
+    ...(activation.status === 'recovering' && (await loadPlanned(activations, payload?.planId, timeZone, now))),
   };
 });
 

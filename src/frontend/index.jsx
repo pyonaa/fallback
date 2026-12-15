@@ -285,7 +285,10 @@ const Header = ({ activation, isAdmin, anythingRunning, onSchedule, isPlanned, o
       )}
       {isPlanned && isAdmin && <Button onClick={onCancelPlan}>Cancel this downtime</Button>}
       {/* Start drill and End drill don't do anything yet: drills are task #36 */}
-      {!activation && !isPlanned && isAdmin && <Button onClick={onSchedule}>Schedule downtime</Button>}
+      {/* Schedule downtime also shows during recovery, which can last a day */}
+      {(!activation || activation.status === 'recovering') && !isPlanned && isAdmin && (
+        <Button onClick={onSchedule}>Schedule downtime</Button>
+      )}
       {!activation && !isPlanned && isAdmin && (
         <Stack space="space.050">
           <Button appearance="primary" isDisabled={anythingRunning}>
@@ -1348,7 +1351,8 @@ const App = () => {
     setAck({ departmentId, from, state: 'saving' });
     try {
       // "invoke" calls acknowledge in src/resolvers/index.js. On the planned board it is saved as "in advance".
-      const activationId = board.activation?.id ?? board.plan.id;
+      // The plan comes first: during recovery the board has both, and the planned board is the one showing.
+      const activationId = board.plan?.id ?? board.activation.id;
       const result = await invoke('acknowledge', { activationId, departmentId });
       // Reload first, so the button only comes back once the board shows the new state
       await load();
@@ -1461,8 +1465,9 @@ const App = () => {
   );
 
   // ----- Planned board (task #30) -----
-  // A scheduled downtime opened with View. The backend only sends it while nothing is active.
-  const plan = !board.activation && viewingPlanId && board.plan?.id === viewingPlanId ? board.plan : null;
+  // A scheduled downtime opened with View. The backend only sends it while nothing is active
+  // (nothing at all, or a downtime in recovery).
+  const plan = viewingPlanId && board.plan?.id === viewingPlanId ? board.plan : null;
   if (plan) {
     // Nothing is ever overdue before it starts, so there are only two lanes
     const planWaiting = plan.departments.filter((department) => department.status !== 'acknowledged');
@@ -1546,8 +1551,11 @@ const App = () => {
     return (
       <Page>
         {refreshWarning}
-        <Header activation={board.activation} isAdmin={isAdmin} />
+        <Header activation={board.activation} isAdmin={isAdmin} onSchedule={() => setIsScheduleOpen(true)} />
         <Recovery board={board} onUpdate={openUpdate} />
+        {board.upcoming.length > 0 && (
+          <UpcomingCard upcoming={board.upcoming} isAdmin={isAdmin} onView={openPlan} onCancel={setCancelPlan} />
+        )}
         <ModalTransition>
           {editing && (
             <RecoveryModal editing={editing} setEditing={setEditing} counts={counts} onSave={saveRecovery} />

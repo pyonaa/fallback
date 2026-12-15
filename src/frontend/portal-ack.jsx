@@ -879,14 +879,17 @@ const App = () => {
                   ))}
                 </Inline>
               ))}
-              {/* Before the start there's no paper yet, so it says to keep using the system instead */}
-              <Box xcss={blueBox}>
-                <Text color="color.text.accent.blue.bolder">
-                  {isPlanned
-                    ? `Nothing else to do for now. Keep using ${activation.systemNames} as normal until ${pick(activation.systemCount, 'it goes', 'they go')} down at ${activation.startTime} on ${activation.startDay}.`
-                    : `Keep using paper until Fallback says ${activation.systemNames} ${pick(activation.systemCount, 'is', 'are')} back.`}
-                </Text>
-              </Box>
+              {/* Before the start there's no paper yet, so it says to keep using the system instead.
+                  That message only shows once all of the viewer's departments have acknowledged. */}
+              {(!isPlanned || needsYou.length === 0) && (
+                <Box xcss={blueBox}>
+                  <Text color="color.text.accent.blue.bolder">
+                    {isPlanned
+                      ? `Nothing else to do for now. Keep using ${activation.systemNames} as normal until ${pick(activation.systemCount, 'it goes', 'they go')} down at ${activation.startTime} on ${activation.startDay}.`
+                      : `Keep using paper until Fallback says ${activation.systemNames} ${pick(activation.systemCount, 'is', 'are')} back.`}
+                  </Text>
+                </Box>
+              )}
             </Stack>
           )}
         </Stack>
