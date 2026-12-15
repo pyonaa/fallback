@@ -4,12 +4,14 @@
 
 import Resolver from '@forge/resolver';
 import {
+  getAcknowledgement,
   getDepartment,
   getPhoneTree,
   getRecoveryTask,
   getSettings,
   listAcknowledgements,
   listActivations,
+  listDepartments,
 } from '../storage';
 import demoHospital from '../demo/demo-hospital.json';
 import {
@@ -17,6 +19,9 @@ import {
   describeRecoveryTask,
   findProcedures,
   formatClockTime,
+  formatDateTime,
+  formatShortDate,
+  formatTimeRange,
   joinNames,
   loadSystems,
   logRecoveryFor,
@@ -35,14 +40,92 @@ const roleIn = (department, accountId) => {
   return null;
 };
 
+// The incident lead is the first person in the phone tree
+const findIncidentLead = async () => {
+  const lead = [...((await getPhoneTree()) ?? [])].sort((a, b) => a.order - b.order)[0];
+  return lead ? { name: lead.name, extension: lead.extension } : null;
+};
+
+// The card for a scheduled planned downtime, before it starts (task #30).
+// Only for a coordinator or backup of one of its departments. With more than one, only the soonest,
+// even if they already acknowledged it. Everyone else gets { activation: null }, so nothing shows.
+// It sends only the viewer's own departments: no other department's name, and not who scheduled it.
+const getPlannedBanner = async (activations, accountId, timeZone) => {
+  if (!accountId) return { activation: null };
+  // "saving" and "cancelling" ones are never shown
+  const scheduled = activations
+    .filter((item) => item.type === 'planned' && item.status === 'scheduled')
+    .sort((a, b) => a.scheduledStart.localeCompare(b.scheduledStart));
+  if (scheduled.length === 0) return { activation: null };
+
+  const myDepartmentRecords = (await listDepartments()).filter((department) => roleIn(department, accountId));
+  const plan = scheduled.find((item) =>
+    myDepartmentRecords.some((department) => item.departmentIds.includes(department.id))
+  );
+  if (!plan) return { activation: null };
+
+  const systems = await loadSystems(plan);
+  const systemNames = joinNames(systems.map((system) => system.name));
+  const myDepartments = await Promise.all(
+    myDepartmentRecords
+      .filter((department) => plan.departmentIds.includes(department.id))
+      .map(async (department) => {
+        // A direct read, because a list can be a moment out of date
+        const acknowledgement = await getAcknowledgement(plan.id, department.id);
+        // Missing only while a cancel is deleting them, so this department is left out
+        if (!acknowledgement) return null;
+        return {
+          id: department.id,
+          name: department.name,
+          role: roleIn(department, accountId).role,
+          coordinator: { name: department.coordinator.name, extension: department.coordinator.extension },
+          backup: department.backup ? { name: department.backup.name, extension: department.backup.extension } : null,
+          status: acknowledgement.status, // "waiting" or "acknowledged"
+          acknowledgedBy: acknowledgement.acknowledgedBy ?? null,
+          advanceFrom: acknowledgement.advanceFrom ?? null,
+          // "15 Dec, 20:44"
+          acknowledgedTime: acknowledgement.acknowledgedAt ? formatDateTime(acknowledgement.acknowledgedAt, timeZone) : null,
+          procedures: await findProcedures(systems, department.id),
+        };
+      })
+  );
+
+  const shownDepartments = myDepartments.filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
+  // All of them being deleted means it is being cancelled, so show nothing
+  if (shownDepartments.length === 0) return { activation: null };
+
+  return {
+    activation: {
+      id: plan.id,
+      type: plan.type,
+      status: plan.status,
+      name: plan.name,
+      // Shown before the time only when the name was typed, because the automatic name already says it
+      showSystemNames: plan.name !== `${systemNames} planned downtime`,
+      systemNames,
+      systemCount: systems.length,
+      whenText: formatTimeRange(plan.scheduledStart, plan.scheduledEnd, timeZone),
+      startTime: formatClockTime(plan.scheduledStart, timeZone),
+      startDay: formatShortDate(plan.scheduledStart, timeZone),
+      // Rounded up, so the last minute reads "1 min". 0 or less: the 5-minute check starts it any minute.
+      minutesUntilStart: Math.ceil((Date.parse(plan.scheduledStart) - Date.now()) / 60000),
+    },
+    myDepartments: shownDepartments,
+    incidentLead: await findIncidentLead(),
+  };
+};
+
 // What the banner shows to the person viewing it. { activation: null } when nothing is active
 // or in recovery. During recovery it holds only the viewer's own back-entry tasks (task #31).
+// When nothing is active or in recovery, it can hold a scheduled planned downtime (see getPlannedBanner).
 resolver.define('getPortalBanner', async ({ context }) => {
-  const activation = newestShown(await listActivations());
-  if (!activation) return { activation: null };
+  const activations = await listActivations();
+  const activation = newestShown(activations);
 
   // Same defaults as the Settings tab when nothing is saved yet
   const { ackDeadlineMinutes, timeZone } = (await getSettings()) ?? demoHospital.settings;
+  if (!activation) return getPlannedBanner(activations, context.accountId, timeZone);
+
   const formatTime = (isoTime) => formatClockTime(isoTime, timeZone);
   const now = Date.now();
   const deadlineAt = Date.parse(activation.startedAt) + ackDeadlineMinutes * 60 * 1000;
@@ -96,13 +179,20 @@ resolver.define('getPortalBanner', async ({ context }) => {
           acknowledgement.status === 'waiting' && now >= deadlineAt ? 'overdue' : acknowledgement.status,
         acknowledgedBy: acknowledgement.acknowledgedBy ?? null,
         acknowledgedHow: acknowledgement.acknowledgedHow ?? null,
-        acknowledgedTime: formatTime(acknowledgement.acknowledgedAt) ?? null,
+        // "On paper since": a planned downtime's advance acknowledgement only goes on paper
+        // when the downtime really starts, so it shows the start time
+        acknowledgedTime:
+          formatTime(
+            acknowledgement.acknowledgedHow === 'advance' ? activation.startedAt : acknowledgement.acknowledgedAt
+          ) ?? null,
+        // When it was acknowledged in advance: "12 Dec, 18:20"
+        advanceTime:
+          acknowledgement.acknowledgedHow === 'advance'
+            ? formatDateTime(acknowledgement.acknowledgedAt, timeZone)
+            : null,
         procedures: await findProcedures(systems, department.id),
       }))
   );
-
-  // The incident lead is the first person in the phone tree
-  const lead = [...((await getPhoneTree()) ?? [])].sort((a, b) => a.order - b.order)[0];
 
   return {
     activation: {
@@ -116,7 +206,7 @@ resolver.define('getPortalBanner', async ({ context }) => {
     departmentCount: departments.length,
     departmentNames: joinNames(departments.map(({ department }) => department.name)),
     myDepartments,
-    incidentLead: lead ? { name: lead.name, extension: lead.extension } : null,
+    incidentLead: await findIncidentLead(),
     deadlineTime: formatTime(new Date(deadlineAt).toISOString()),
     // Both rounded up, so they never read 0
     minutesLeft: Math.max(1, Math.ceil((deadlineAt - now) / 60000)),

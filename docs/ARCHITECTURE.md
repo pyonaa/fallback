@@ -64,12 +64,13 @@ A department mapped to more than one affected system gets one acknowledgement pe
 **Activate (planned)**
 1. A Jira admin presses "Schedule downtime" on the command board and fills in: name (optional, defaults to "<System> planned downtime"), systems (one or more), start and end, in the hospital's time zone from settings. The backend checks that they are a Jira admin. It refuses a start in the past, an end that isn't after the start, systems with no mapped departments, and times that overlap another scheduled downtime (one ending exactly when the next starts is fine). Each refusal names the form field it belongs to.
 2. Fallback saves a "scheduled" activation with one "waiting" acknowledgement per mapped department. A department mapped to two of the systems gets only one. The save claims the plan number first (status "saving", hidden everywhere), then saves the acknowledgements, then sets "scheduled". If the save fails, it removes what it saved in the same order as a cancel.
-3. Departments can acknowledge in advance, from the board or the portal. Before it starts, only its departments' coordinators and backups see it in the portal, and only while nothing else is active (including a drill).
+3. Departments can acknowledge in advance, from the board or the portal. Before it starts, only its departments' coordinators and backups see it in the portal, and only while nothing else is active (including a drill) and nothing is in recovery.
 4. The 5-minute check starts it once the start time has passed: status "active", started at = now. Advance acknowledgements stay. Departments still waiting get the normal deadline, counted from that real start. If an incident is active, the planned downtime still starts, but the board and portal keep showing the incident.
 5. A Jira admin can cancel a scheduled downtime, but not edit it. Cancelling sets status "cancelling", deletes its acknowledgements, then deletes the activation. If it stops halfway, cancelling again finishes it. Once it has started, it can't be cancelled.
 - Known limit: departments mapped after a downtime is scheduled aren't added to it. Cancel it and schedule it again.
 - Known limit: while an incident is shown, a planned downtime that started during it still runs escalation in the background. Its departments can be marked overdue although the board and portal don't show it. There is no incident comment, because it has no incident.
 - Known limit: the overlap check reads a list, which can be a moment out of date, so two saves at the very same moment could both go through.
+- Known limit: someone with more than one scheduled downtime sees only the soonest in the help center, so they can't acknowledge a later one there until the first is over or cancelled. The board still can.
 
 **Activate (drill)**
 1. "Start drill" on the command board, then pick a system.

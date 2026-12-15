@@ -51,7 +51,7 @@ const formatDayMonth = (isoTime, timeZone) =>
   new Date(isoTime).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone });
 
 // "12 Dec, 18:40" on the hospital's clock
-const formatDateTime = (isoTime, timeZone) =>
+export const formatDateTime = (isoTime, timeZone) =>
   `${formatDayMonth(isoTime, timeZone)}, ${formatClockTime(isoTime, timeZone)}`;
 
 // True when the time falls on today's date on the hospital's clock. "en-CA" writes dates as 2026-12-12.
@@ -216,11 +216,11 @@ const buildEvents = (activation, systemNames, departments) => {
 };
 
 // "Sun 20 Dec" on the hospital's clock
-const formatShortDate = (isoTime, timeZone) =>
+export const formatShortDate = (isoTime, timeZone) =>
   new Date(isoTime).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone });
 
 // "Sun 20 Dec, 01:00 to 03:00", or "Sun 20 Dec, 23:00 to Mon 21 Dec, 02:00" when it ends on another day
-const formatTimeRange = (startIso, endIso, timeZone) => {
+export const formatTimeRange = (startIso, endIso, timeZone) => {
   const startDay = formatShortDate(startIso, timeZone);
   const endDay = formatShortDate(endIso, timeZone);
   const endTime = formatClockTime(endIso, timeZone);
@@ -315,8 +315,19 @@ const buildPlannedBoard = async (plan, timeZone, now) => {
 // the real check happens when those are built (#30, #36).
 resolver.define('checkAdmin', async () => ({ isAdmin: await isJiraAdmin() }));
 
+// The "upcoming" list, and the planned board of planId if it is still scheduled (or null)
+const loadPlanned = async (activations, planId, timeZone, now) => {
+  // A direct read, because a list can be a moment out of date (it may just have been cancelled)
+  const plan = typeof planId === 'string' ? await getActivation(planId) : null;
+  return {
+    upcoming: await listUpcoming(activations, timeZone),
+    plan: plan?.type === 'planned' && plan.status === 'scheduled' ? await buildPlannedBoard(plan, timeZone, now) : null,
+  };
+};
+
 // payload: { planId } (optional) asks for the planned board of that downtime too.
-// It is only sent while nothing is active, and only while that downtime is still scheduled.
+// "upcoming" and "plan" are only sent while nothing is active (nothing at all, or a downtime in recovery),
+// and the plan only while that downtime is still scheduled.
 resolver.define('getCommandBoard', async ({ payload }) => {
   // Same defaults as the Settings tab when nothing is saved yet
   const { ackDeadlineMinutes, timeZone } = (await getSettings()) ?? demoHospital.settings;
@@ -332,17 +343,11 @@ resolver.define('getCommandBoard', async ({ payload }) => {
     // No drill can start while a downtime is active or still in recovery.
     // A scheduled planned downtime doesn't block it.
     const anythingRunning = activations.some((item) => ['active', 'recovering'].includes(item.status));
-    // A direct read, because a list can be a moment out of date (it may just have been cancelled)
-    const plan = typeof payload?.planId === 'string' ? await getActivation(payload.planId) : null;
     return {
       activation: null,
       anythingRunning,
       loadedTime,
-      upcoming: await listUpcoming(activations, timeZone),
-      plan:
-        plan?.type === 'planned' && plan.status === 'scheduled'
-          ? await buildPlannedBoard(plan, timeZone, now)
-          : null,
+      ...(await loadPlanned(activations, payload?.planId, timeZone, now)),
     };
   }
 
@@ -415,6 +420,8 @@ resolver.define('getCommandBoard', async ({ payload }) => {
       // A planned downtime's log goes back to before it started, so other days show their date
       time: activation.type === 'planned' ? formatTimeOrDate(event.at, timeZone) : formatTime(event.at),
     })),
+    // Recovery can last a day, so admins can still see, open and cancel planned downtimes meanwhile
+    ...(activation.status === 'recovering' && (await loadPlanned(activations, payload?.planId, timeZone, now))),
   };
 });
 
@@ -473,14 +480,17 @@ export const acknowledgeFor = async ({ activationId, departmentId, accountId, ho
   if (!acknowledgedBy) return { error: NOT_ALLOWED };
 
   const { timeZone } = (await getSettings()) ?? demoHospital.settings;
-  // Tells the person who acknowledged first, and when ("18:20", or "12 Dec, 18:20" if not today)
+  // Tells the person who acknowledged first, and when ("18:20", or "18:20 on 12 Dec" if not today).
+  // Both screens show it as "acknowledged at 18:20 on 12 Dec, just before you".
   const answerFor = (record) => {
     if (!record) return { error: CANCELLED }; // the cancel deleted it during the press
     if (record.status === 'acknowledged') {
+      const { acknowledgedAt } = record;
+      const time = formatClockTime(acknowledgedAt, timeZone);
       return {
         alreadyAcknowledged: {
           by: record.acknowledgedBy,
-          time: formatTimeOrDate(record.acknowledgedAt, timeZone),
+          time: isToday(acknowledgedAt, timeZone) ? time : `${time} on ${formatDayMonth(acknowledgedAt, timeZone)}`,
         },
       };
     }
