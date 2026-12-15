@@ -51,7 +51,7 @@ const formatDayMonth = (isoTime, timeZone) =>
   new Date(isoTime).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone });
 
 // "12 Dec, 18:40" on the hospital's clock
-const formatDateTime = (isoTime, timeZone) =>
+export const formatDateTime = (isoTime, timeZone) =>
   `${formatDayMonth(isoTime, timeZone)}, ${formatClockTime(isoTime, timeZone)}`;
 
 // True when the time falls on today's date on the hospital's clock. "en-CA" writes dates as 2026-12-12.
@@ -216,11 +216,11 @@ const buildEvents = (activation, systemNames, departments) => {
 };
 
 // "Sun 20 Dec" on the hospital's clock
-const formatShortDate = (isoTime, timeZone) =>
+export const formatShortDate = (isoTime, timeZone) =>
   new Date(isoTime).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone });
 
 // "Sun 20 Dec, 01:00 to 03:00", or "Sun 20 Dec, 23:00 to Mon 21 Dec, 02:00" when it ends on another day
-const formatTimeRange = (startIso, endIso, timeZone) => {
+export const formatTimeRange = (startIso, endIso, timeZone) => {
   const startDay = formatShortDate(startIso, timeZone);
   const endDay = formatShortDate(endIso, timeZone);
   const endTime = formatClockTime(endIso, timeZone);
@@ -473,14 +473,17 @@ export const acknowledgeFor = async ({ activationId, departmentId, accountId, ho
   if (!acknowledgedBy) return { error: NOT_ALLOWED };
 
   const { timeZone } = (await getSettings()) ?? demoHospital.settings;
-  // Tells the person who acknowledged first, and when ("18:20", or "12 Dec, 18:20" if not today)
+  // Tells the person who acknowledged first, and when ("18:20", or "18:20 on 12 Dec" if not today).
+  // Both screens show it as "acknowledged at 18:20 on 12 Dec, just before you".
   const answerFor = (record) => {
     if (!record) return { error: CANCELLED }; // the cancel deleted it during the press
     if (record.status === 'acknowledged') {
+      const { acknowledgedAt } = record;
+      const time = formatClockTime(acknowledgedAt, timeZone);
       return {
         alreadyAcknowledged: {
           by: record.acknowledgedBy,
-          time: formatTimeOrDate(record.acknowledgedAt, timeZone),
+          time: isToday(acknowledgedAt, timeZone) ? time : `${time} on ${formatDayMonth(acknowledgedAt, timeZone)}`,
         },
       };
     }

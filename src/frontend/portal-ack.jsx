@@ -1,6 +1,7 @@
 // Banner in the customer portal (task #32), built for phones first.
 // Coordinators and backups see their departments and can acknowledge from here;
-// everyone else sees what is down. When nothing is active it shows nothing.
+// everyone else sees what is down. When nothing is active it shows nothing, except to
+// coordinators and backups of a scheduled planned downtime, who can acknowledge in advance (task #30).
 // The data comes from src/resolvers/portal.js. It refreshes every 30 seconds.
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -56,6 +57,7 @@ const whiteCard = xcss({ ...borderedCard, padding: 'space.200', borderRadius: 'r
 const pillBase = { paddingInline: 'space.100', paddingBlock: 'space.025', borderRadius: 'radius.full' };
 const drillPill = xcss({ ...pillBase, backgroundColor: 'color.background.discovery.bold' });
 const livePill = xcss({ ...pillBase, backgroundColor: 'color.background.neutral.bold' });
+const plannedPill = xcss({ ...pillBase, backgroundColor: 'color.background.accent.teal.bolder' });
 const chipStyle = xcss({ ...pillBase, backgroundColor: 'color.background.accent.blue.subtlest' });
 const blueBox = xcss({
   backgroundColor: 'color.background.accent.blue.subtlest',
@@ -91,14 +93,16 @@ const onPaperCard = xcss({ ...borderedCard, ...cardColumn, padding: 'space.200',
 // Initials squares. The padding above and below the text fills the square exactly:
 // 24 + 24 px line + 24 = 72 px, and 12 + 20 px line + 12 = 44 px.
 // minWidth stops them being squeezed narrower on small phones, so they stay square.
-const bigInitials = xcss({
+const bigInitialsBase = {
   width: '72px',
   minWidth: '72px',
   height: '72px',
   paddingBlock: 'space.300',
   borderRadius: 'radius.xlarge',
-  backgroundColor: 'color.background.accent.red.subtlest',
-});
+};
+const bigInitials = xcss({ ...bigInitialsBase, backgroundColor: 'color.background.accent.red.subtlest' });
+// Blue before a planned downtime starts, because nothing is late yet
+const plannedInitials = xcss({ ...bigInitialsBase, backgroundColor: 'color.background.accent.blue.subtlest' });
 const smallInitials = xcss({
   width: '44px',
   minWidth: '44px',
@@ -150,6 +154,12 @@ const formatDate = (isoDate) => {
 const formatMinutes = (minutes) =>
   minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`;
 
+// How long until a planned downtime starts: "3 h 46 min", or from one day on whole days, "4 days"
+const formatStartsIn = (minutes) => {
+  const days = Math.floor(minutes / (24 * 60));
+  return days < 1 ? formatMinutes(minutes) : `${days} ${pick(days, 'day', 'days')}`;
+};
+
 // Splits a list into groups of two: [a, b, c] becomes [[a, b], [c]]
 const inPairs = (items) => {
   const pairs = [];
@@ -182,13 +192,28 @@ const procedureSummary = (department) => {
   return `${first.steps.length} ${pick(first.steps.length, 'step', 'steps')} · ${first.version}`;
 };
 
-const StateBadge = ({ isDrill }) => (
-  <Box xcss={isDrill ? drillPill : livePill}>
-    <Text size="small" weight="bold" color="color.text.inverse">
-      {isDrill ? 'DRILL' : 'LIVE'}
-    </Text>
-  </Box>
-);
+// True for a planned downtime that hasn't started yet. Once it starts it shows like any live downtime.
+const isScheduled = (activation) => activation.status === 'scheduled';
+
+const StateBadge = ({ activation }) => {
+  let style = livePill;
+  let text = 'LIVE';
+  if (activation.type === 'drill') {
+    style = drillPill;
+    text = 'DRILL';
+  }
+  if (isScheduled(activation)) {
+    style = plannedPill;
+    text = 'PLANNED';
+  }
+  return (
+    <Box xcss={style}>
+      <Text size="small" weight="bold" color="color.text.inverse">
+        {text}
+      </Text>
+    </Box>
+  );
+};
 
 const Chip = ({ children }) => (
   <Inline>
@@ -239,16 +264,16 @@ const InitialsTile = ({ name, style, color, size }) => (
 
 // ----- Header -----
 
-const HeaderCard = ({ activation, subtitle, lead }) => (
+const HeaderCard = ({ activation, title, subtitle, lead }) => (
   <Box xcss={headerCard}>
     <Inline spread="space-between" alignBlock="start" space="space.200" shouldWrap>
       <Stack space="space.050">
         <Inline space="space.100" alignBlock="center">
-          <StateBadge isDrill={activation.type === 'drill'} />
+          <StateBadge activation={activation} />
           <Text weight="bold">Fallback</Text>
         </Inline>
         <Heading as="h2" size="medium">
-          {`${activation.systemNames} ${pick(activation.systemCount, 'is', 'are')} down`}
+          {title}
         </Heading>
         <Text color="color.text.subtle">{subtitle}</Text>
       </Stack>
@@ -323,6 +348,29 @@ const StatusTiles = ({ myDepartments }) => {
   );
 };
 
+// Before a planned downtime starts: two tiles, counting only the viewer's own departments
+const PlannedStatusTiles = ({ myDepartments }) => {
+  const acknowledged = myDepartments.filter((department) => department.status === 'acknowledged').length;
+  const notYet = myDepartments.length - acknowledged;
+  return (
+    <Inline space="space.100" alignBlock="stretch">
+      <StatusTile
+        style={waitingTile}
+        color="color.text.accent.blue.bolder"
+        label="Not acknowledged yet"
+        value={String(notYet)}
+        emptyText={notYet === 0 && 'All acknowledged'}
+      />
+      <StatusTile
+        style={onPaperTile}
+        color="color.text.success"
+        label="Acknowledged in advance"
+        value={`${acknowledged} of ${myDepartments.length}`}
+      />
+    </Inline>
+  );
+};
+
 // ----- Acknowledge messages -----
 // "ack" remembers the last Acknowledge press: { departmentId, state, text }.
 // state is 'saving', 'failed' (couldn't save), 'refused' (not allowed) or 'beaten' (someone was first).
@@ -360,6 +408,15 @@ const AckMessage = ({ result, lead }) => {
 // The one line under the department's name
 const featuredLine = (department, banner) => {
   const { name, status, role, coordinator, backup, escalatedTime } = department;
+  if (isScheduled(banner.activation)) {
+    // "Lab orders goes down at 01:00 on Sun 20 Dec. ...", or "go down" for several systems
+    const { systemNames, systemCount, startTime, startDay } = banner.activation;
+    const backupNote = role === 'backup' ? ` You're ${name}'s backup.` : '';
+    return (
+      `${systemNames} ${pick(systemCount, 'goes', 'go')} down at ${startTime} on ${startDay}. ` +
+      `Read your procedure and check your paper forms are stocked.${backupNote}`
+    );
+  }
   if (role === 'backup') return `${coordinator.name}${extensionText(coordinator)} hasn't acknowledged. You're ${name}'s backup.`;
   if (status === 'waiting') return `Due at ${banner.deadlineTime} · ${formatMinutes(banner.minutesLeft)} left.`;
   if (!backup) return `${name} has no backup, so only you can acknowledge.`;
@@ -381,14 +438,34 @@ const InfoItem = ({ label, value }) => (
   </Stack>
 );
 
+// The blue Lozenge on a planned downtime's card: "IN 4 DAYS", or "ANY MINUTE" once the start time has passed
+const startsInLozenge = (activation) =>
+  activation.minutesUntilStart > 0 ? `IN ${formatStartsIn(activation.minutesUntilStart).toUpperCase()}` : 'ANY MINUTE';
+
 const FeaturedCard = ({ department, banner, result, onAcknowledge, onOpenProcedure }) => {
   const { name, status, role, coordinator, backup } = department;
   const isOverdue = status === 'overdue';
+  // Before a planned downtime starts nothing is late, so the card uses blue instead of red
+  const isPlanned = isScheduled(banner.activation);
+
+  let lozenge = <Lozenge appearance="inprogress">{`${formatMinutes(banner.minutesLeft).toUpperCase()} LEFT`}</Lozenge>;
+  if (isOverdue) lozenge = <Lozenge appearance="removed">{`${formatMinutes(banner.minutesLate).toUpperCase()} LATE`}</Lozenge>;
+  if (isPlanned) lozenge = <Lozenge appearance="inprogress">{startsInLozenge(banner.activation)}</Lozenge>;
+
+  let buttonText = `Acknowledge for ${name}`;
+  if (isPlanned) buttonText = 'Acknowledge in advance';
+  if (result?.state === 'failed') buttonText = 'Try again';
+
   return (
     <Box xcss={isOverdue ? overdueCard : waitingCard}>
       <Stack space="space.200">
         <Inline space="space.200" alignBlock="start">
-          <InitialsTile name={name} style={bigInitials} color="color.text.danger" size="large" />
+          <InitialsTile
+            name={name}
+            style={isPlanned ? plannedInitials : bigInitials}
+            color={isPlanned ? 'color.text.accent.blue.bolder' : 'color.text.danger'}
+            size="large"
+          />
           <Box xcss={fillRest}>
             <Stack space="space.050">
               <Text size="small" color="color.text.subtle">
@@ -398,11 +475,7 @@ const FeaturedCard = ({ department, banner, result, onAcknowledge, onOpenProcedu
                 <Heading as="h4" size="medium">
                   {name}
                 </Heading>
-                {isOverdue ? (
-                  <Lozenge appearance="removed">{`${formatMinutes(banner.minutesLate).toUpperCase()} LATE`}</Lozenge>
-                ) : (
-                  <Lozenge appearance="inprogress">{`${formatMinutes(banner.minutesLeft).toUpperCase()} LEFT`}</Lozenge>
-                )}
+                {lozenge}
               </Inline>
               <Text>{featuredLine(department, banner)}</Text>
             </Stack>
@@ -417,7 +490,11 @@ const FeaturedCard = ({ department, banner, result, onAcknowledge, onOpenProcedu
             ) : (
               <InfoItem label="Backup" value={backup ? nameAndExtension(backup) : 'None set up'} />
             )}
-            <InfoItem label="Due" value={banner.deadlineTime} />
+            {isPlanned ? (
+              <InfoItem label="Starts" value={`${banner.activation.startDay}, ${banner.activation.startTime}`} />
+            ) : (
+              <InfoItem label="Due" value={banner.deadlineTime} />
+            )}
           </Inline>
         </Box>
         <AckMessage result={result} lead={banner.incidentLead} />
@@ -430,7 +507,7 @@ const FeaturedCard = ({ department, banner, result, onAcknowledge, onOpenProcedu
               isLoading={result?.state === 'saving'}
               onClick={() => onAcknowledge(department.id)}
             >
-              {result?.state === 'failed' ? 'Try again' : `Acknowledge for ${name}`}
+              {buttonText}
             </LoadingButton>
           </Box>
           <Box xcss={buttonColumn}>
@@ -446,18 +523,30 @@ const FeaturedCard = ({ department, banner, result, onAcknowledge, onOpenProcedu
 
 // ----- On paper -----
 
-// "On paper since 10:47 · recorded on the board for Carla Dimaano"
-const onPaperLine = ({ acknowledgedBy, acknowledgedHow, acknowledgedTime }) => {
+// "On paper since 10:47 · recorded on the board for Carla Dimaano".
+// An advance acknowledgement is on paper since the downtime really started:
+// "On paper since 01:03 · Joanna Pascual, acknowledged in advance 12 Dec, 18:20"
+const onPaperLine = ({ acknowledgedBy, acknowledgedHow, acknowledgedTime, advanceTime }) => {
   let who = acknowledgedBy;
   if (acknowledgedHow === 'board') who = `recorded on the board for ${acknowledgedBy}`;
   if (acknowledgedHow === 'portal') who = `${acknowledgedBy}, from the portal`;
-  if (acknowledgedHow === 'advance') who = `${acknowledgedBy}, in advance`;
+  if (acknowledgedHow === 'advance') who = `${acknowledgedBy}, acknowledged in advance ${advanceTime}`;
   if (acknowledgedHow === 'agent') who = `${acknowledgedBy}, through Downtime Coach`;
   return `On paper since ${acknowledgedTime} · ${who}`;
 };
 
+// Before a planned downtime starts: "Acknowledged 15 Dec, 20:44 · Joanna Pascual, from the portal",
+// or "Acknowledged 15 Dec, 20:44 · recorded on the board for Joanna Pascual"
+const advanceLine = ({ acknowledgedBy, advanceFrom, acknowledgedTime }) => {
+  const who =
+    advanceFrom === 'board' ? `recorded on the board for ${acknowledgedBy}` : `${acknowledgedBy}, from the portal`;
+  return `Acknowledged ${acknowledgedTime} · ${who}`;
+};
+
+// Small card for a department that is on paper, or that acknowledged a planned downtime in advance
 const OnPaperCard = ({ department, banner, result, onOpenProcedure }) => {
   const first = department.procedures[0];
+  const isPlanned = isScheduled(banner.activation);
   return (
     <Box xcss={onPaperCard}>
       <Stack space="space.150">
@@ -469,10 +558,10 @@ const OnPaperCard = ({ department, banner, result, onOpenProcedure }) => {
                 <Heading as="h4" size="xsmall">
                   {department.name}
                 </Heading>
-                <Lozenge appearance="success">ON PAPER</Lozenge>
+                <Lozenge appearance="success">{isPlanned ? 'IN ADVANCE' : 'ON PAPER'}</Lozenge>
               </Inline>
               <Text size="small" color="color.text.subtle">
-                {onPaperLine(department)}
+                {isPlanned ? advanceLine(department) : onPaperLine(department)}
               </Text>
             </Stack>
           </Box>
@@ -700,10 +789,23 @@ const App = () => {
   }
 
   const { activation, myDepartments } = banner;
-  const switching = `${banner.departmentCount} ${pick(banner.departmentCount, 'department switches', 'departments switch')} to paper`;
-  let subtitle = `Since ${activation.startedTime} · ${switching}`;
-  if (activation.type === 'drill') subtitle = `Drill started ${activation.startedTime} · ${switching}`;
-  else if (activation.incidentKey) subtitle = `Incident ${activation.incidentKey} · since ${activation.startedTime} · ${switching}`;
+  // A planned downtime that hasn't started yet (task #30): the viewer can get ready and acknowledge in advance
+  const isPlanned = isScheduled(activation);
+
+  let title = `${activation.systemNames} ${pick(activation.systemCount, 'is', 'are')} down`;
+  let subtitle;
+  if (isPlanned) {
+    // "Sun 20 Dec, 01:00 to 03:00 · starts in 4 days", with the systems first if the name was typed
+    title = activation.name;
+    const startsIn =
+      activation.minutesUntilStart > 0 ? `starts in ${formatStartsIn(activation.minutesUntilStart)}` : 'starts any minute';
+    subtitle = `${activation.showSystemNames ? `${activation.systemNames} · ` : ''}${activation.whenText} · ${startsIn}`;
+  } else {
+    const switching = `${banner.departmentCount} ${pick(banner.departmentCount, 'department switches', 'departments switch')} to paper`;
+    subtitle = `Since ${activation.startedTime} · ${switching}`;
+    if (activation.type === 'drill') subtitle = `Drill started ${activation.startedTime} · ${switching}`;
+    else if (activation.incidentKey) subtitle = `Incident ${activation.incidentKey} · since ${activation.startedTime} · ${switching}`;
+  }
 
   // Cards keep their places, so nothing jumps under someone's thumb after they acknowledge.
   // On the first load every department is new, so they're sorted: overdue, waiting, acknowledged.
@@ -726,13 +828,19 @@ const App = () => {
     <Stack alignInline="center">
       <Box xcss={contentStyle}>
         <Stack space="space.300">
-          <HeaderCard activation={activation} subtitle={subtitle} lead={banner.incidentLead} />
+          <HeaderCard activation={activation} title={title} subtitle={subtitle} lead={banner.incidentLead} />
           {myDepartments.length === 0 && <WhatThisMeans banner={banner} />}
-          {myDepartments.length > 0 && <StatusTiles myDepartments={myDepartments} />}
+          {myDepartments.length > 0 && !isPlanned && <StatusTiles myDepartments={myDepartments} />}
+          {isPlanned && <PlannedStatusTiles myDepartments={myDepartments} />}
 
           {needsYou.length > 0 && (
             <Stack space="space.150">
-              <SectionHeading title="Needs you now" count={needsYou.length} badgeAppearance="important" />
+              {/* Before a planned downtime starts nothing is urgent yet, so the count is blue, not red */}
+              <SectionHeading
+                title={isPlanned ? 'Get ready' : 'Needs you now'}
+                count={needsYou.length}
+                badgeAppearance={isPlanned ? 'primary' : 'important'}
+              />
               {/* Two cards per row; "stretch" makes the two the same height */}
               {inPairs(needsYou).map((pair) => (
                 <Inline key={pair[0].id} space="space.200" alignBlock="stretch" shouldWrap>
@@ -753,7 +861,11 @@ const App = () => {
 
           {onPaper.length > 0 && (
             <Stack space="space.150">
-              <SectionHeading title="On paper" count={onPaper.length} badgeAppearance="success" />
+              <SectionHeading
+                title={isPlanned ? 'Acknowledged in advance' : 'On paper'}
+                count={onPaper.length}
+                badgeAppearance="success"
+              />
               {inPairs(onPaper).map((pair) => (
                 <Inline key={pair[0].id} space="space.200" alignBlock="stretch" shouldWrap>
                   {pair.map((department) => (
@@ -767,9 +879,12 @@ const App = () => {
                   ))}
                 </Inline>
               ))}
+              {/* Before the start there's no paper yet, so it says to keep using the system instead */}
               <Box xcss={blueBox}>
                 <Text color="color.text.accent.blue.bolder">
-                  {`Keep using paper until Fallback says ${activation.systemNames} ${pick(activation.systemCount, 'is', 'are')} back.`}
+                  {isPlanned
+                    ? `Nothing else to do for now. Keep using ${activation.systemNames} as normal until ${pick(activation.systemCount, 'it goes', 'they go')} down at ${activation.startTime} on ${activation.startDay}.`
+                    : `Keep using paper until Fallback says ${activation.systemNames} ${pick(activation.systemCount, 'is', 'are')} back.`}
                 </Text>
               </Box>
             </Stack>
@@ -797,7 +912,7 @@ const App = () => {
                     acknowledge(openDepartment.id);
                   }}
                 >
-                  {`Acknowledge for ${openDepartment.name}`}
+                  {isPlanned ? 'Acknowledge in advance' : `Acknowledge for ${openDepartment.name}`}
                 </Button>
               )}
             </ModalFooter>
