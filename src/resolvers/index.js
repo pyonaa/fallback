@@ -10,6 +10,7 @@ import {
   getDepartment,
   getMapping,
   getProcedure,
+  getRecoveryTask,
   getSettings,
   getSystem,
   listAcknowledgements,
@@ -19,6 +20,7 @@ import {
   listSystems,
   saveAcknowledgement,
   saveActivation,
+  saveRecoveryTask,
   updateActivationIfStatus,
 } from '../storage';
 import demoHospital from '../demo/demo-hospital.json';
@@ -54,6 +56,40 @@ export const newestActive = (activations) =>
   activations
     .filter((item) => item.status === 'active')
     .sort((a, b) => Boolean(b.incidentKey) - Boolean(a.incidentKey) || b.startedAt.localeCompare(a.startedAt))[0];
+
+// What the board and the portal show: the newest active downtime or drill,
+// or if none is active, the newest one still in recovery (task #31)
+export const newestShown = (activations) =>
+  newestActive(activations) ??
+  activations
+    .filter((item) => item.status === 'recovering')
+    .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
+
+// "14:00 today", "14:00 tomorrow" or "14:00, 17 Dec", in the hospital's time zone
+export const formatDueTime = (isoTime, timeZone, now) => {
+  const day = (time) => new Date(time).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone });
+  const clock = formatClockTime(isoTime, timeZone);
+  if (day(isoTime) === day(now)) return `${clock} today`;
+  if (day(isoTime) === day(now + 24 * 60 * 60 * 1000)) return `${clock} tomorrow`;
+  return `${clock}, ${day(isoTime)}`;
+};
+
+// One department's back-entry task, ready to show. The board and the portal both use this.
+// Counts only, never patient details.
+export const describeRecoveryTask = (task, timeZone, now) => {
+  const doneTime = formatClockTime(task.doneAt, timeZone) ?? null;
+  let progressText = `${task.formsEntered} of ${task.formsTotal} forms entered`;
+  if (doneTime) progressText = `Done ${doneTime}`;
+  else if (task.formsTotal === null) progressText = 'Not started';
+  return {
+    formsEntered: task.formsEntered,
+    formsTotal: task.formsTotal,
+    progressText,
+    doneTime,
+    dueText: formatDueTime(task.deadline, timeZone, now),
+    isLate: !task.doneAt && now >= Date.parse(task.deadline),
+  };
+};
 
 // The affected systems. A system deleted since then shows its ID as its name.
 export const loadSystems = (activation) =>
@@ -168,8 +204,9 @@ const listUpcoming = (activations, timeZone) =>
       })
   );
 
-// Everything the command board shows, for the downtime or drill that started most recently.
-// Scheduled (not started yet), recovering and closed ones are left out.
+// Everything the command board shows, for the downtime or drill that started most recently,
+// or the newest one in recovery if none is active (see newestShown).
+// Scheduled (not started yet) and closed ones are left out.
 // Asked once when the board opens. It only decides whether Start drill and Schedule downtime show;
 // the real check happens when those are built (#30, #36).
 resolver.define('checkAdmin', async () => ({ isAdmin: await isJiraAdmin() }));
@@ -184,7 +221,7 @@ resolver.define('getCommandBoard', async () => {
   const loadedTime = formatTime(new Date(now).toISOString());
 
   const activations = await listActivations();
-  const activation = newestActive(activations);
+  const activation = newestShown(activations);
   if (!activation) {
     // No drill can start while a downtime is active or still in recovery.
     // A scheduled planned downtime doesn't block it (to revisit in task #30).
@@ -225,15 +262,34 @@ resolver.define('getCommandBoard', async () => {
   );
   departments.sort((a, b) => a.name.localeCompare(b.name));
 
+  // Back-entry tasks, only while recovering. Read one by one, because a direct read is always current.
+  // Stood-down departments have no task.
+  const recoveryTasks =
+    activation.status !== 'recovering'
+      ? []
+      : (
+          await Promise.all(
+            departments
+              .filter((department) => department.status !== 'stood down')
+              .map(async (department) => {
+                const task = await getRecoveryTask(activation.id, department.id);
+                return task && { id: department.id, name: department.name, ...describeRecoveryTask(task, timeZone, now) };
+              })
+          )
+        ).filter(Boolean);
+
   return {
     loadedTime,
     activation: {
       id: activation.id,
       type: activation.type,
+      status: activation.status,
       incidentKey: activation.incidentKey ?? null,
       systemNames,
       startedTime: formatTime(activation.startedAt),
+      endedTime: formatTime(activation.endedAt) ?? null,
     },
+    recoveryTasks,
     minutesSinceStart: Math.max(0, Math.floor((now - startedAt) / 60000)),
     deadlineMinutes: ackDeadlineMinutes,
     deadlineTime: formatTime(new Date(deadlineAt).toISOString()),
@@ -329,6 +385,74 @@ resolver.define('acknowledge', ({ payload, context }) =>
     // The incident team records it for the department, so the coordinator's name is saved
     whoIsAcknowledging: async (activation, department) =>
       (await canAcknowledge(activation, department, context.accountId)) ? department.coordinator.name : null,
+  })
+);
+
+// ----- Back-entry progress (task #31) -----
+
+// Turns what was typed into a whole number of 0 or more, or null if it isn't one
+// (empty, negative, a decimal or not a number at all)
+const toCount = (value) => (/^\d+$/.test(String(value ?? '').trim()) ? Number(value) : null);
+
+// Closes the downtime once every department's back-entry is done.
+// Each task is read directly, because a list can be a moment out of date.
+const closeIfAllDone = async (activation) => {
+  const departments = (await listAcknowledgements(activation.id)).filter(
+    (acknowledgement) => acknowledgement.status !== 'stood down'
+  );
+  const tasks = await Promise.all(
+    departments.map(({ departmentId }) => getRecoveryTask(activation.id, departmentId))
+  );
+  if (tasks.every((task) => task?.doneAt)) {
+    await saveActivation({ ...activation, status: 'closed' });
+    console.log(`${activation.id}: every department's back-entry is done, so the downtime is closed`);
+  }
+};
+
+// Saves a department's back-entry counts, e.g. 32 of 40 forms entered. The board and the portal share this.
+// mayLog(activation, department) says whether this person may log for that department.
+// When forms entered reaches total forms, the task is done and can't be changed any more.
+// Returns { ok: true } or { error } (shown to the person).
+export const logRecoveryFor = async ({ activationId, departmentId, formsEntered, formsTotal, mayLog }) => {
+  const activation = activationId && (await getActivation(activationId));
+  if (activation?.status !== 'recovering') return { error: 'Back-entry for this downtime has already closed.' };
+
+  const entered = toCount(formsEntered);
+  const total = toCount(formsTotal);
+  if (entered === null || total === null) return { error: 'Enter whole numbers of 0 or more.' };
+  if (entered > total) return { error: "Forms entered can't be more than total forms." };
+
+  const task = await getRecoveryTask(activationId, departmentId);
+  if (!task) throw new Error(`${departmentId} has no back-entry task in ${activationId}`);
+  if (task.doneAt) return { error: "This department's back-entry is already done." };
+
+  const department = await getDepartment(departmentId);
+  if (!(await mayLog(activation, department))) {
+    return { error: "Only this department's coordinator or backup, or the incident team, can log back-entry." };
+  }
+
+  // ponytail: if two people save the same department at the same moment, the last save wins.
+  // Fine for counts; a "first save wins" check like acknowledgeDepartment's if that ever matters.
+  const isDone = entered === total;
+  await saveRecoveryTask({
+    ...task,
+    formsEntered: entered,
+    formsTotal: total,
+    doneAt: isDone ? new Date().toISOString() : null,
+  });
+  if (isDone) await closeIfAllDone(activation);
+  return { ok: true };
+};
+
+// Logs back-entry counts from the board. payload: { activationId, departmentId, formsEntered, formsTotal }
+// Same people as for acknowledging (docs/ARCHITECTURE.md, section 7).
+resolver.define('logRecovery', ({ payload, context }) =>
+  logRecoveryFor({
+    activationId: payload?.activationId,
+    departmentId: payload?.departmentId,
+    formsEntered: payload?.formsEntered,
+    formsTotal: payload?.formsTotal,
+    mayLog: (activation, department) => canAcknowledge(activation, department, context.accountId),
   })
 );
 

@@ -3,15 +3,24 @@
 // Who that person is comes from Forge (context.accountId), never from what the page sends.
 
 import Resolver from '@forge/resolver';
-import { getDepartment, getPhoneTree, getSettings, listAcknowledgements, listActivations } from '../storage';
+import {
+  getDepartment,
+  getPhoneTree,
+  getRecoveryTask,
+  getSettings,
+  listAcknowledgements,
+  listActivations,
+} from '../storage';
 import demoHospital from '../demo/demo-hospital.json';
 import {
   acknowledgeFor,
+  describeRecoveryTask,
   findProcedures,
   formatClockTime,
   joinNames,
   loadSystems,
-  newestActive,
+  logRecoveryFor,
+  newestShown,
 } from './index';
 
 const resolver = new Resolver();
@@ -26,9 +35,10 @@ const roleIn = (department, accountId) => {
   return null;
 };
 
-// What the banner shows to the person viewing it. { activation: null } when nothing is active.
+// What the banner shows to the person viewing it. { activation: null } when nothing is active
+// or in recovery. During recovery it holds only the viewer's own back-entry tasks (task #31).
 resolver.define('getPortalBanner', async ({ context }) => {
-  const activation = newestActive(await listActivations());
+  const activation = newestShown(await listActivations());
   if (!activation) return { activation: null };
 
   // Same defaults as the Settings tab when nothing is saved yet
@@ -50,6 +60,22 @@ resolver.define('getPortalBanner', async ({ context }) => {
         }))
     )
   ).sort((a, b) => a.department.name.localeCompare(b.department.name));
+
+  // During recovery: only the back-entry tasks of departments this person coordinates or backs up
+  if (activation.status === 'recovering') {
+    const recoveryTasks = await Promise.all(
+      departments
+        .filter(({ department }) => roleIn(department, context.accountId))
+        .map(async ({ department }) => {
+          const task = await getRecoveryTask(activation.id, department.id);
+          return task && { id: department.id, name: department.name, ...describeRecoveryTask(task, timeZone, now) };
+        })
+    );
+    return {
+      activation: { id: activation.id, status: activation.status },
+      recoveryTasks: recoveryTasks.filter(Boolean),
+    };
+  }
 
   // Only the departments this person coordinates or backs up, with only what they need
   const myDepartments = await Promise.all(
@@ -108,6 +134,19 @@ resolver.define('acknowledgeFromPortal', ({ payload, context }) =>
     accountId: context.accountId,
     how: 'portal',
     whoIsAcknowledging: (activation, department) => roleIn(department, context.accountId)?.person.name,
+  })
+);
+
+// Logs back-entry counts from a coordinator's or backup's phone (task #31).
+// payload: { activationId, departmentId, formsEntered, formsTotal }
+// Same checks as the board's logRecovery, but only the department's own coordinator or backup may do it here.
+resolver.define('logRecoveryFromPortal', ({ payload, context }) =>
+  logRecoveryFor({
+    activationId: payload?.activationId,
+    departmentId: payload?.departmentId,
+    formsEntered: payload?.formsEntered,
+    formsTotal: payload?.formsTotal,
+    mayLog: (activation, department) => Boolean(roleIn(department, context.accountId)),
   })
 );
 

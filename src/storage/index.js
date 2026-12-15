@@ -201,6 +201,11 @@ export const acknowledgeDepartment = async (current, fields) => {
 
 export const saveRecoveryTask = (recoveryTask) =>
   kvs.set(recoveryTaskKey(recoveryTask.activationId, recoveryTask.departmentId), recoveryTask);
+// Saves a new recovery task, but never replaces one that is already there (task #31),
+// so a second "resolved" event can't wipe out counts already logged.
+// Returns true if it was saved, or false if that department already has one.
+export const createRecoveryTask = (recoveryTask) =>
+  saveIfNew(recoveryTaskKey(recoveryTask.activationId, recoveryTask.departmentId), recoveryTask);
 export const getRecoveryTask = (activationId, departmentId) =>
   kvs.get(recoveryTaskKey(activationId, departmentId));
 export const listRecoveryTasks = (activationId) => listValues(recoveryTaskKey(activationId));
