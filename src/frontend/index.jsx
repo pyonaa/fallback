@@ -43,7 +43,12 @@ import { invoke, router } from '@forge/bridge';
 // "width: 0" with flexGrow and minWidth shares a row out evenly, and anything that can't
 // fit its minimum width wraps onto the next line. That is how the page stacks on a phone.
 
-const pageStyle = xcss({ backgroundColor: 'elevation.surface.sunken', padding: 'space.300' });
+// Less padding on a phone (below 480 px), so the cards get more room
+const pageStyle = xcss({
+  backgroundColor: 'elevation.surface.sunken',
+  padding: 'space.150',
+  '@media (min-width: 30rem)': { padding: 'space.300' },
+});
 const contentStyle = xcss({ width: '100%', maxWidth: '1280px' });
 const whiteCard = xcss({
   backgroundColor: 'elevation.surface',
@@ -102,19 +107,25 @@ const notYetSegment = xcss({ ...segmentSize, backgroundColor: 'color.background.
 // Schedule form: the date and the time share a row, on a phone too
 const halfRow = xcss({ flexGrow: 1, width: '0' });
 
-// Status lanes and department cards
+// Status lanes and department cards.
+// On a phone (below 480 px) lanes, columns and cards take the full width with no minimum width,
+// so none is wider than the page. From 480 px up they share rows as before.
 const laneBase = {
   flexGrow: 1,
-  width: '0',
-  minWidth: '260px',
+  width: '100%',
   backgroundColor: 'color.background.accent.blue.subtlest',
   padding: 'space.200',
   borderRadius: 'radius.xlarge',
+  '@media (min-width: 30rem)': { width: '0', minWidth: '260px' },
 };
 const laneStyle = xcss(laneBase);
 // A lane twice as wide as the others, with its cards side by side where they fit (planned board)
 const wideLaneStyle = xcss({ ...laneBase, flexGrow: 2 });
-const laneCardColumn = xcss({ flexGrow: 1, width: '0', minWidth: '240px' });
+const laneCardColumn = xcss({
+  flexGrow: 1,
+  width: '100%',
+  '@media (min-width: 30rem)': { width: '0', minWidth: '240px' },
+});
 const departmentCardBase = {
   backgroundColor: 'elevation.surface',
   padding: 'space.200',
@@ -139,16 +150,32 @@ const selectedCardStyle = xcss({
   width: '100%',
   '@media (min-width: 30rem)': { width: '0', minWidth: '300px' },
 });
-const logCardStyle = xcss({ ...bigCardBase, flexGrow: 1, minWidth: '260px', padding: 'space.300' });
+const logCardStyle = xcss({
+  ...bigCardBase,
+  flexGrow: 1,
+  width: '100%',
+  padding: 'space.200',
+  '@media (min-width: 30rem)': { width: '0', minWidth: '260px', padding: 'space.300' },
+});
 const titleStrip = xcss({
   backgroundColor: 'color.background.brand.boldest',
-  padding: 'space.300',
+  padding: 'space.200',
   borderTopLeftRadius: 'radius.xlarge',
   borderTopRightRadius: 'radius.xlarge',
+  '@media (min-width: 30rem)': { padding: 'space.300' },
 });
-const selectedBody = xcss({ padding: 'space.300' });
-const contactColumn = xcss({ flexGrow: 1, width: '0', minWidth: '180px' });
-const procedureColumn = xcss({ flexGrow: 2, width: '0', minWidth: '240px' });
+const selectedBody = xcss({ padding: 'space.200', '@media (min-width: 30rem)': { padding: 'space.300' } });
+// Contacts and procedures inside the selected department: side by side from 480 px, stacked on a phone
+const contactColumn = xcss({
+  flexGrow: 1,
+  width: '100%',
+  '@media (min-width: 30rem)': { width: '0', minWidth: '180px' },
+});
+const procedureColumn = xcss({
+  flexGrow: 2,
+  width: '100%',
+  '@media (min-width: 30rem)': { width: '0', minWidth: '240px' },
+});
 const contactTile = xcss({
   backgroundColor: 'color.background.accent.blue.subtlest',
   padding: 'space.150',
@@ -459,7 +486,8 @@ const DepartmentCard = ({ department, minutesLate, isSelected, onView, ack, onAc
   return (
     <Box xcss={isSelected ? selectedDepartmentCard : departmentCard}>
       <Stack space="space.100">
-        <Inline spread="space-between" alignBlock="center" space="space.100">
+        {/* On a narrow screen the status label wraps under the name instead of being cut off */}
+        <Inline spread="space-between" alignBlock="center" space="space.100" rowSpace="space.050" shouldWrap>
           <Text weight="bold">{department.name}</Text>
           <StatusLozenge department={department} overdueText={`${formatMinutes(minutesLate)} late`} />
         </Inline>
