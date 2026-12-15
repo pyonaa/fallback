@@ -56,22 +56,30 @@ const stateBadgeBase = { paddingInline: 'space.100', paddingBlock: 'space.025', 
 const drillBadge = xcss({ ...stateBadgeBase, backgroundColor: 'color.background.discovery.bold' });
 const liveBadge = xcss({ ...stateBadgeBase, backgroundColor: 'color.background.neutral.bold' });
 
-// Navy banner and its number tiles
+// Navy banner and its number tiles.
+// Below 480 px (a phone) the banner and tiles have less padding and no minimum widths, so nothing
+// sticks out of the banner. The "@media (min-width: 30rem)" parts apply from 480 px up, like the portal.
 const bannerStyle = xcss({
   backgroundColor: 'color.background.brand.boldest',
-  padding: 'space.300',
-  borderRadius: 'radius.xxlarge', // about 16 px
+  padding: 'space.200',
+  borderRadius: 'radius.xlarge', // about 12 px
+  '@media (min-width: 30rem)': { padding: 'space.300' },
 });
 const tileSize = {
   flexGrow: 1,
-  width: '0',
-  minWidth: '120px', // 4 in a row on a computer, 2 by 2 on a phone
-  padding: 'space.200',
+  width: '0', // with flexGrow, the two tiles of a pair share its row evenly
+  minWidth: '0',
+  padding: 'space.100',
   borderRadius: 'radius.xlarge',
+  '@media (min-width: 30rem)': { minWidth: '120px', padding: 'space.200' }, // 4 in a row on a computer
 };
 // Two tiles side by side. Both pairs fit in one row on a computer (4 tiles);
-// on a narrow screen each pair gets its own row (2 + 2, never 3 + 1).
-const tilePair = xcss({ flexGrow: 1, width: '0', minWidth: '252px' }); // two 120 px tiles plus the space between
+// on a narrow screen each pair gets its own row (2 + 2, never 3 + 1). On a phone each pair takes the full width.
+const tilePair = xcss({
+  flexGrow: 1,
+  width: '100%',
+  '@media (min-width: 30rem)': { width: '0', minWidth: '252px' }, // two 120 px tiles plus the space between
+});
 const overdueTile = xcss({ ...tileSize, backgroundColor: 'elevation.surface' });
 const blueTile = xcss({ ...tileSize, backgroundColor: 'color.background.brand.bold.hovered' });
 const segmentSize = { flexGrow: 1, width: '0', height: '6px', borderRadius: 'radius.full' };
@@ -101,7 +109,7 @@ const laneBase = {
   minWidth: '260px',
   backgroundColor: 'color.background.accent.blue.subtlest',
   padding: 'space.200',
-  borderRadius: 'radius.xxlarge',
+  borderRadius: 'radius.xlarge',
 };
 const laneStyle = xcss(laneBase);
 // A lane twice as wide as the others, with its cards side by side where they fit (planned board)
@@ -123,14 +131,20 @@ const backupAskedPill = xcss({ ...pillBase, backgroundColor: 'color.background.a
 const noBackupPill = xcss({ ...pillBase, backgroundColor: 'color.background.neutral' });
 
 // The two big cards: selected department (about two thirds) and activity log
-const bigCardBase = { width: '0', backgroundColor: 'elevation.surface', borderRadius: 'radius.xxlarge' };
-const selectedCardStyle = xcss({ ...bigCardBase, flexGrow: 2, minWidth: '300px' });
+const bigCardBase = { width: '0', backgroundColor: 'elevation.surface', borderRadius: 'radius.xlarge' };
+// On a phone (below 480 px) the selected department takes the full width, so it's never wider than the page
+const selectedCardStyle = xcss({
+  ...bigCardBase,
+  flexGrow: 2,
+  width: '100%',
+  '@media (min-width: 30rem)': { width: '0', minWidth: '300px' },
+});
 const logCardStyle = xcss({ ...bigCardBase, flexGrow: 1, minWidth: '260px', padding: 'space.300' });
 const titleStrip = xcss({
   backgroundColor: 'color.background.brand.boldest',
   padding: 'space.300',
-  borderTopLeftRadius: 'radius.xxlarge',
-  borderTopRightRadius: 'radius.xxlarge',
+  borderTopLeftRadius: 'radius.xlarge',
+  borderTopRightRadius: 'radius.xlarge',
 });
 const selectedBody = xcss({ padding: 'space.300' });
 const contactColumn = xcss({ flexGrow: 1, width: '0', minWidth: '180px' });
@@ -257,7 +271,7 @@ const Header = ({ activation, isAdmin, anythingRunning, onSchedule, isPlanned, o
           )}
         </Stack>
       )}
-      {activation?.type === 'drill' && <Button>End drill</Button>}
+      {activation?.type === 'drill' && activation.status === 'active' && <Button>End drill</Button>}
       {activation?.incidentKey && (
         <Button onClick={() => router.navigate(`/browse/${activation.incidentKey}`)}>
           {`Open incident ${activation.incidentKey}`}
@@ -725,6 +739,112 @@ const StoodDownGroup = ({ departments }) => {
   );
 };
 
+// ----- Back-entry (task #31) -----
+// Shown instead of the lanes once the downtime has ended, until every department is done.
+
+const RECOVERY_HEAD = {
+  cells: [
+    { key: 'department', content: 'Department' },
+    { key: 'progress', content: 'Back-entry' },
+    { key: 'due', content: 'Due' },
+    { key: 'actions', content: '' },
+  ],
+};
+
+// "Due 14:00 tomorrow", or a red "Late" once the deadline has passed. Done tasks show a dash.
+const DueCell = ({ task }) => {
+  if (task.doneTime) return <Text color="color.text.subtle">—</Text>;
+  if (task.isLate) return <Lozenge appearance="removed">Late</Lozenge>;
+  return <Text>{`Due ${task.dueText}`}</Text>;
+};
+
+const Recovery = ({ board, onUpdate }) => {
+  const tasks = board.recoveryTasks;
+  const doneCount = tasks.filter((task) => task.doneTime).length;
+  const { activation } = board;
+  let ended = `${activation.systemNames} downtime ended ${activation.endedTime}`;
+  if (activation.type === 'drill') ended = `Drill ended ${activation.endedTime}`;
+  else if (activation.incidentKey) ended = `Incident ${activation.incidentKey} resolved ${activation.endedTime}`;
+
+  const rows = tasks.map((task) => ({
+    key: task.id,
+    cells: [
+      { key: 'department', content: task.name },
+      {
+        key: 'progress',
+        content: task.doneTime ? (
+          <Lozenge appearance="success">{task.progressText}</Lozenge>
+        ) : (
+          <Text>{task.progressText}</Text>
+        ),
+      },
+      { key: 'due', content: <DueCell task={task} /> },
+      {
+        key: 'actions',
+        content: task.doneTime ? null : <Button onClick={() => onUpdate(task)}>Update</Button>,
+      },
+    ],
+  }));
+
+  return (
+    <Box xcss={whiteCard}>
+      <Stack space="space.200">
+        <Stack space="space.050">
+          <Heading as="h2" size="medium">
+            Back-entry
+          </Heading>
+          <Text color="color.text.subtle">{`${ended} · ${doneCount} of ${tasks.length} departments done`}</Text>
+        </Stack>
+        <DynamicTable head={RECOVERY_HEAD} rows={rows} emptyView={<Text>No back-entry tasks.</Text>} />
+      </Stack>
+    </Box>
+  );
+};
+
+// The Update pop-up. editing: { task, isSaving, error }
+// counts.current holds what is typed: { formsEntered, formsTotal }.
+// The boxes only start from the saved counts (defaultValue) and are never written back to,
+// because writing back after every key can arrive late and wipe out keys typed since.
+const RecoveryModal = ({ editing, setEditing, counts, onSave }) => (
+  <Modal onClose={() => setEditing(null)}>
+    <ModalHeader>
+      <ModalTitle>{`Back-entry for ${editing.task.name}`}</ModalTitle>
+    </ModalHeader>
+    <ModalBody>
+      <Stack space="space.100">
+        <Label labelFor="recovery-forms-entered">Forms entered</Label>
+        <Textfield
+          id="recovery-forms-entered"
+          type="number"
+          min={0}
+          defaultValue={counts.current.formsEntered}
+          onChange={(event) => {
+            counts.current.formsEntered = event.target.value;
+          }}
+        />
+        <Label labelFor="recovery-forms-total">Total forms</Label>
+        <Textfield
+          id="recovery-forms-total"
+          type="number"
+          min={0}
+          defaultValue={counts.current.formsTotal}
+          onChange={(event) => {
+            counts.current.formsTotal = event.target.value;
+          }}
+        />
+        {editing.error && <ErrorMessage>{editing.error}</ErrorMessage>}
+      </Stack>
+    </ModalBody>
+    <ModalFooter>
+      <Button onClick={() => setEditing(null)}>Cancel</Button>
+      {/* While saving it shows a spinner and can't be pressed again */}
+      <LoadingButton appearance="primary" isLoading={editing.isSaving} onClick={onSave}>
+        Save
+      </LoadingButton>
+    </ModalFooter>
+  </Modal>
+);
+
 // ----- Schedule downtime form (task #30) -----
 
 // "Lab orders", "Lab orders and Pharmacy", or "Lab orders, Pharmacy and Radiology", like the backend
@@ -1134,6 +1254,9 @@ const App = () => {
   const [isAdmin, setIsAdmin] = useState(false); // hides admin buttons until Jira says yes
   const [chosenId, setChosenId] = useState(null); // the department picked with "View procedure"
   const [ack, setAck] = useState(null); // the last Acknowledge press and its result (see isSavingFor)
+  const [editing, setEditing] = useState(null); // the open back-entry pop-up (see RecoveryModal), or null
+  // What is typed in the pop-up. A "ref" is remembered without redrawing the page.
+  const counts = useRef({ formsEntered: '', formsTotal: '' });
   const [isScheduleOpen, setIsScheduleOpen] = useState(false); // the Schedule downtime form
   const [cancelPlan, setCancelPlan] = useState(null); // the planned downtime whose Cancel dialog is open
   const [viewingPlanId, setViewingPlanId] = useState(null); // the planned downtime opened with View, or null
@@ -1217,6 +1340,34 @@ const App = () => {
         state: 'failed',
         text: "Couldn't save the acknowledgement. Check your connection and try again.",
       });
+    }
+  };
+
+  // Opens the Update pop-up with the counts saved so far (empty if nothing was logged yet)
+  const openUpdate = (task) => {
+    counts.current = {
+      formsEntered: task.formsEntered === null ? '' : String(task.formsEntered),
+      formsTotal: task.formsTotal === null ? '' : String(task.formsTotal),
+    };
+    setEditing({ task, isSaving: false, error: null });
+  };
+
+  // Saves the counts in the pop-up. It closes once saved; otherwise the message shows in it.
+  const saveRecovery = async () => {
+    setEditing({ ...editing, isSaving: true, error: null });
+    try {
+      // "invoke" calls logRecovery in src/resolvers/index.js
+      const result = await invoke('logRecovery', {
+        activationId: board.activation.id,
+        departmentId: editing.task.id,
+        formsEntered: counts.current.formsEntered,
+        formsTotal: counts.current.formsTotal,
+      });
+      await load();
+      setEditing(result.error ? { ...editing, isSaving: false, error: result.error } : null);
+    } catch (error) {
+      console.error("Couldn't save the back-entry counts:", error);
+      setEditing({ ...editing, isSaving: false, error: "Couldn't save. Check your connection and try again." });
     }
   };
 
@@ -1358,6 +1509,22 @@ const App = () => {
         {board.upcoming.length > 0 && (
           <UpcomingCard upcoming={board.upcoming} isAdmin={isAdmin} onView={openPlan} onCancel={setCancelPlan} />
         )}
+        {dialogs}
+      </Page>
+    );
+  }
+
+  if (board.activation.status === 'recovering') {
+    return (
+      <Page>
+        {refreshWarning}
+        <Header activation={board.activation} isAdmin={isAdmin} />
+        <Recovery board={board} onUpdate={openUpdate} />
+        <ModalTransition>
+          {editing && (
+            <RecoveryModal editing={editing} setEditing={setEditing} counts={counts} onSave={saveRecovery} />
+          )}
+        </ModalTransition>
         {dialogs}
       </Page>
     );

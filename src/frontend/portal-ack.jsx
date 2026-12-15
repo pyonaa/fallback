@@ -8,9 +8,11 @@ import ForgeReconciler, {
   Badge,
   Box,
   Button,
+  ErrorMessage,
   Heading,
   Icon,
   Inline,
+  Label,
   LoadingButton,
   Lozenge,
   Modal,
@@ -22,6 +24,7 @@ import ForgeReconciler, {
   SectionMessage,
   Stack,
   Text,
+  Textfield,
   xcss,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
@@ -550,6 +553,87 @@ const WhatThisMeans = ({ banner }) => (
   </Box>
 );
 
+// ----- Back-entry (task #31) -----
+// After the downtime ends, coordinators and backups log how many paper forms
+// have been entered back into the system. Counts only, never patient details.
+
+const RecoveryCard = ({ task, activationId, onSaved }) => {
+  // What is typed in the two boxes, starting from the counts saved so far.
+  // A "ref" is remembered without redrawing the card. The boxes only start from these
+  // numbers (defaultValue) and are never written back to, because writing back after
+  // every key can arrive late and wipe out keys typed since.
+  const counts = useRef({
+    formsEntered: task.formsEntered === null ? '' : String(task.formsEntered),
+    formsTotal: task.formsTotal === null ? '' : String(task.formsTotal),
+  });
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState(null);
+
+  const save = async () => {
+    setIsSaving(true);
+    setError(null);
+    try {
+      // "invoke" calls logRecoveryFromPortal in src/resolvers/portal.js
+      const result = await invoke('logRecoveryFromPortal', {
+        activationId,
+        departmentId: task.id,
+        formsEntered: counts.current.formsEntered,
+        formsTotal: counts.current.formsTotal,
+      });
+      await onSaved(); // reload, so the card shows what was saved
+      if (result.error) setError(result.error);
+    } catch (saveError) {
+      console.error("Couldn't save the back-entry counts:", saveError);
+      setError("Couldn't save. Your phone may have lost signal. Try again.");
+    }
+    setIsSaving(false);
+  };
+
+  return (
+    <Box xcss={whiteCard}>
+      <Stack space="space.150">
+        <Inline spread="space-between" alignBlock="center" space="space.100" shouldWrap>
+          <Heading as="h3" size="small">
+            {`Back-entry for ${task.name}`}
+          </Heading>
+          {task.doneTime && <Lozenge appearance="success">{task.progressText}</Lozenge>}
+          {!task.doneTime && task.isLate && <Lozenge appearance="removed">Late</Lozenge>}
+        </Inline>
+        {!task.doneTime && (
+          <Stack space="space.100">
+            <Text>{`${task.progressText} · due ${task.dueText}`}</Text>
+            <Label labelFor={`forms-entered-${task.id}`}>Forms entered</Label>
+            <Textfield
+              id={`forms-entered-${task.id}`}
+              type="number"
+              min={0}
+              defaultValue={counts.current.formsEntered}
+              onChange={(event) => {
+                counts.current.formsEntered = event.target.value;
+              }}
+            />
+            <Label labelFor={`forms-total-${task.id}`}>Total forms</Label>
+            <Textfield
+              id={`forms-total-${task.id}`}
+              type="number"
+              min={0}
+              defaultValue={counts.current.formsTotal}
+              onChange={(event) => {
+                counts.current.formsTotal = event.target.value;
+              }}
+            />
+            {error && <ErrorMessage>{error}</ErrorMessage>}
+            {/* While saving it shows a spinner and can't be pressed again */}
+            <LoadingButton appearance="primary" shouldFitContainer isLoading={isSaving} onClick={save}>
+              Save
+            </LoadingButton>
+          </Stack>
+        )}
+      </Stack>
+    </Box>
+  );
+};
+
 // ----- The banner -----
 
 const App = () => {
@@ -598,6 +682,22 @@ const App = () => {
 
   // Nothing active, or the first load hasn't worked yet: show nothing at all
   if (!banner?.activation) return null;
+
+  // During recovery only coordinators and backups see anything: their own back-entry cards
+  if (banner.activation.status === 'recovering') {
+    if (banner.recoveryTasks.length === 0) return null;
+    return (
+      <Stack alignInline="center">
+        <Box xcss={contentStyle}>
+          <Stack space="space.200">
+            {banner.recoveryTasks.map((task) => (
+              <RecoveryCard key={task.id} task={task} activationId={banner.activation.id} onSaved={load} />
+            ))}
+          </Stack>
+        </Box>
+      </Stack>
+    );
+  }
 
   const { activation, myDepartments } = banner;
   const switching = `${banner.departmentCount} ${pick(banner.departmentCount, 'department switches', 'departments switch')} to paper`;
