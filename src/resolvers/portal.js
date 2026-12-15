@@ -61,6 +61,10 @@ resolver.define('getPortalBanner', async ({ context }) => {
         role: roleIn(department, context.accountId).role,
         // The backup's overdue message names the coordinator
         coordinator: { name: department.coordinator.name, extension: department.coordinator.extension },
+        // The card shows the backup, or "None set up"
+        backup: department.backup ? { name: department.backup.name, extension: department.backup.extension } : null,
+        // When the 5-minute check asked the backup, or null if it hasn't yet
+        escalatedTime: formatTime(acknowledgement.escalatedAt) ?? null,
         // The 5-minute check can run late, so still waiting after the deadline counts as overdue
         status:
           acknowledgement.status === 'waiting' && now >= deadlineAt ? 'overdue' : acknowledgement.status,

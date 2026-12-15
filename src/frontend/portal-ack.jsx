@@ -1,16 +1,24 @@
 // Banner in the customer portal (task #32), built for phones first.
-// Coordinators and backups see their department and can acknowledge from here;
+// Coordinators and backups see their departments and can acknowledge from here;
 // everyone else sees what is down. When nothing is active it shows nothing.
 // The data comes from src/resolvers/portal.js. It refreshes every 30 seconds.
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import ForgeReconciler, {
+  Badge,
   Box,
+  Button,
   Heading,
   Icon,
   Inline,
   LoadingButton,
   Lozenge,
+  Modal,
+  ModalBody,
+  ModalFooter,
+  ModalHeader,
+  ModalTitle,
+  ModalTransition,
   SectionMessage,
   Stack,
   Text,
@@ -21,46 +29,99 @@ import { invoke } from '@forge/bridge';
 // ----- Styles -----
 // xcss describes how a Box looks. Colours and spacing are Atlassian tokens (named design values).
 
-const alertStyle = xcss({
-  backgroundColor: 'color.background.brand.boldest', // navy
-  padding: 'space.200',
-  borderRadius: 'radius.xxlarge', // about 16 px
-});
 // The whole banner stops growing at 1280 px on wide screens, like the command board
 const contentStyle = xcss({ width: '100%', maxWidth: '1280px' });
-// Cards go in pairs, like the board's number tiles. "width: 0" with flexGrow shares a pair's
-// row out evenly; when the screen is too narrow for two 280 px cards (a phone), the second
-// card wraps onto its own line. A pair never holds more than two, so there are never three in a row.
-// 280 px (not 320) so one card still fits inside the navy alert on a 390 px phone.
-const cardColumn = { flexGrow: 1, width: '0', minWidth: '280px' };
-const whiteCardBase = {
+// White card with a thin grey edge, so it stands apart from the white portal page
+const borderedCard = {
   backgroundColor: 'elevation.surface',
-  padding: 'space.200',
-  borderRadius: 'radius.xlarge', // about 12 px
-};
-const whiteCard = xcss(whiteCardBase);
-const departmentCard = xcss({ ...whiteCardBase, ...cardColumn });
-const pillBase = { paddingInline: 'space.100', paddingBlock: 'space.025', borderRadius: 'radius.full' };
-const drillPill = xcss({ ...pillBase, backgroundColor: 'color.background.discovery.bold' });
-const livePill = xcss({ ...pillBase, backgroundColor: 'elevation.surface' });
-const chipStyle = xcss({ ...pillBase, backgroundColor: 'color.background.accent.blue.subtlest' });
-// Procedure cards sit on the white portal page, so they need a border to stand apart
-const procedureCard = xcss({
-  backgroundColor: 'elevation.surface',
-  padding: 'space.200',
-  borderRadius: 'radius.xlarge', // about 12 px
   borderStyle: 'solid',
   borderWidth: 'border.width',
   borderColor: 'color.border',
-  ...cardColumn,
+};
+const headerCard = xcss({ ...borderedCard, padding: 'space.300', borderRadius: 'radius.xlarge' }); // about 12 px corners
+// Cards go in pairs, like the board's number tiles. Below 480 px (a phone) each card takes the
+// full width, so the second one wraps onto its own line and nothing is wider than the screen.
+// From 480 px, "width: 0" with flexGrow shares a pair's row out evenly; when there isn't room for
+// two 280 px cards, the second still wraps. A pair never holds more than two, so never three in a row.
+const cardColumn = {
+  flexGrow: 1,
+  width: '100%',
+  '@media (min-width: 30rem)': { width: '0', minWidth: '280px' },
+};
+// The "What this means for you" card, with a grey edge so it shows on the white page
+const whiteCard = xcss({ ...borderedCard, padding: 'space.200', borderRadius: 'radius.xlarge' }); // about 12 px corners
+const pillBase = { paddingInline: 'space.100', paddingBlock: 'space.025', borderRadius: 'radius.full' };
+const drillPill = xcss({ ...pillBase, backgroundColor: 'color.background.discovery.bold' });
+const livePill = xcss({ ...pillBase, backgroundColor: 'color.background.neutral.bold' });
+const chipStyle = xcss({ ...pillBase, backgroundColor: 'color.background.accent.blue.subtlest' });
+const blueBox = xcss({
+  backgroundColor: 'color.background.accent.blue.subtlest',
+  padding: 'space.150',
+  borderRadius: 'radius.xlarge',
 });
+
+// Status tiles: three in one row on every screen. They share the row evenly, and on a
+// phone (narrower than 480 px) they get less padding so they fit.
+const tileBase = {
+  flexGrow: 1,
+  width: '0',
+  minWidth: '0',
+  padding: 'space.100',
+  borderRadius: 'radius.xlarge',
+  '@media (min-width: 30rem)': { padding: 'space.200' },
+};
+const overdueTile = xcss({ ...tileBase, backgroundColor: 'color.background.accent.red.subtlest' });
+const waitingTile = xcss({ ...tileBase, backgroundColor: 'color.background.accent.blue.subtlest' });
+const onPaperTile = xcss({ ...tileBase, backgroundColor: 'color.background.success' }); // same green as the ON PAPER Lozenge
+// The tile number is shown at one of two sizes: smaller on a phone, largest from 480 px.
+// The hidden one is also skipped by screen readers, so the number is only read once.
+const phoneOnly = xcss({ '@media (min-width: 30rem)': { display: 'none' } });
+const widerOnly = xcss({ display: 'none', '@media (min-width: 30rem)': { display: 'block' } });
+
+// Featured card for a department that still needs acknowledging: a 2 px red edge when overdue
+const featuredBase = { ...borderedCard, ...cardColumn, padding: 'space.200', borderRadius: 'radius.xlarge' };
+const overdueCard = xcss({ ...featuredBase, borderWidth: 'border.width.selected', borderColor: 'color.border.danger' });
+const waitingCard = xcss(featuredBase);
+// Small card for a department that is on paper
+const onPaperCard = xcss({ ...borderedCard, ...cardColumn, padding: 'space.200', borderRadius: 'radius.xlarge' });
+
+// Initials squares. The padding above and below the text fills the square exactly:
+// 24 + 24 px line + 24 = 72 px, and 12 + 20 px line + 12 = 44 px.
+// minWidth stops them being squeezed narrower on small phones, so they stay square.
+const bigInitials = xcss({
+  width: '72px',
+  minWidth: '72px',
+  height: '72px',
+  paddingBlock: 'space.300',
+  borderRadius: 'radius.xlarge',
+  backgroundColor: 'color.background.accent.red.subtlest',
+});
+const smallInitials = xcss({
+  width: '44px',
+  minWidth: '44px',
+  height: '44px',
+  paddingBlock: 'space.150',
+  borderRadius: 'radius.large',
+  backgroundColor: 'color.background.success', // same green as the On paper tile and the ON PAPER Lozenge
+});
+// Takes up the rest of the row next to an initials square
+const fillRest = xcss({ flexGrow: 1, minWidth: '0' });
+// Grey strip with the procedure, backup and due time
+const infoStrip = xcss({
+  backgroundColor: 'elevation.surface.sunken',
+  padding: 'space.150',
+  borderRadius: 'radius.large',
+});
+// The two buttons share the row on wide cards; on a phone each wraps onto its own full-width line
+const buttonColumn = xcss({ flexGrow: 1, width: '0', minWidth: '160px' });
+
 // Round blue circle holding a step's number. The 4 px padding above and below the 16 px-tall
 // number fills the 24 px circle exactly, so the number sits in the middle from top to bottom.
 const stepNumber = xcss({
   width: '24px',
+  minWidth: '24px', // keeps it round when the step text is long
   height: '24px',
   paddingBlock: 'space.050', // 4 px
-  flexShrink: 0, // keeps it round when the step text is long
   borderRadius: 'radius.full',
   backgroundColor: 'color.background.brand.bold',
 });
@@ -68,11 +129,6 @@ const stepNumber = xcss({
 const stepText = xcss({ maxWidth: '560px' });
 // Thin line between steps
 const stepDivider = xcss({ height: '1px', backgroundColor: 'color.border' });
-const leadBox = xcss({
-  backgroundColor: 'color.background.accent.blue.subtlest',
-  padding: 'space.150',
-  borderRadius: 'radius.xlarge',
-});
 
 // ----- Small pieces -----
 
@@ -98,15 +154,34 @@ const inPairs = (items) => {
   return pairs;
 };
 
+// Short letters for a department's square:
+// a short all-caps name stays as it is (ICU), two or more words use the first letters
+// of the first two words (Ward 3B → W3), and one word uses its first two letters (Emergency → EM)
+const initials = (name) => {
+  const words = name.trim().split(/\s+/);
+  if (words.length === 1 && name.length <= 4 && name === name.toUpperCase()) return name;
+  if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
+  return name.slice(0, 2).toUpperCase();
+};
+
 // Cards that need action come first: overdue, then waiting, then acknowledged
 const STATUS_ORDER = { overdue: 0, waiting: 1, acknowledged: 2 };
 
 // " (ext 3301)", or nothing if no extension is saved
 const extensionText = (person) => (person.extension ? ` (ext ${person.extension})` : '');
+// "Miguel Soriano · ext 3302", or just the name if no extension is saved
+const nameAndExtension = (person) => `${person.name}${person.extension ? ` · ext ${person.extension}` : ''}`;
+
+// "6 steps · v2" for the department's first procedure. The Modal shows all of them.
+const procedureSummary = (department) => {
+  const first = department.procedures[0];
+  if (!first) return 'None found';
+  return `${first.steps.length} ${pick(first.steps.length, 'step', 'steps')} · ${first.version}`;
+};
 
 const StateBadge = ({ isDrill }) => (
   <Box xcss={isDrill ? drillPill : livePill}>
-    <Text size="small" weight="bold" color={isDrill ? 'color.text.inverse' : 'color.text'}>
+    <Text size="small" weight="bold" color="color.text.inverse">
       {isDrill ? 'DRILL' : 'LIVE'}
     </Text>
   </Box>
@@ -125,162 +200,340 @@ const Chip = ({ children }) => (
 // "Questions? Call the incident lead". Hidden when the phone tree is empty.
 const LeadBox = ({ lead }) =>
   lead && (
-    <Box xcss={leadBox}>
+    <Box xcss={blueBox}>
       <Stack space="space.050">
         {/* label="" tells screen readers to skip the icon, because the text already says it */}
         <Inline space="space.100" alignBlock="center">
           <Icon glyph="phone" label="" size="small" />
           <Text size="small">Questions? Call the incident lead</Text>
         </Inline>
-        <Text weight="bold">{`${lead.name}${lead.extension ? ` · ext ${lead.extension}` : ''}`}</Text>
+        <Text weight="bold">{nameAndExtension(lead)}</Text>
       </Stack>
     </Box>
   );
 
-// ----- Your department -----
+// Section heading with a count, e.g. "Needs you now  2"
+const SectionHeading = ({ title, count, badgeAppearance }) => (
+  <Inline space="space.100" alignBlock="center">
+    <Heading as="h3" size="small">
+      {title}
+    </Heading>
+    <Badge appearance={badgeAppearance}>{count}</Badge>
+  </Inline>
+);
+
+// A department's letters in a coloured square
+const InitialsTile = ({ name, style, color, size }) => (
+  <Box xcss={style}>
+    {/* "span" avoids the extra space Jira puts above a paragraph */}
+    <Inline alignInline="center">
+      <Text as="span" size={size} weight="bold" color={color}>
+        {initials(name)}
+      </Text>
+    </Inline>
+  </Box>
+);
+
+// ----- Header -----
+
+const HeaderCard = ({ activation, subtitle, lead }) => (
+  <Box xcss={headerCard}>
+    <Inline spread="space-between" alignBlock="start" space="space.200" shouldWrap>
+      <Stack space="space.050">
+        <Inline space="space.100" alignBlock="center">
+          <StateBadge isDrill={activation.type === 'drill'} />
+          <Text weight="bold">Fallback</Text>
+        </Inline>
+        <Heading as="h2" size="medium">
+          {`${activation.systemNames} ${pick(activation.systemCount, 'is', 'are')} down`}
+        </Heading>
+        <Text color="color.text.subtle">{subtitle}</Text>
+      </Stack>
+      {lead && (
+        <Box xcss={blueBox}>
+          <Inline space="space.100" alignBlock="center">
+            <Icon glyph="phone" label="" size="small" color="color.icon.accent.blue" />
+            <Text color="color.text.accent.blue.bolder">{`Questions? ${nameAndExtension(lead)}`}</Text>
+          </Inline>
+        </Box>
+      )}
+    </Inline>
+  </Box>
+);
+
+// ----- Status tiles -----
+
+const StatusTile = ({ style, color, label, value, emptyText }) => (
+  <Box xcss={style}>
+    <Stack space="space.050">
+      <Text weight="bold" color={color}>
+        {label}
+      </Text>
+      {/* "span" so the number isn't listed as a page heading */}
+      <Box xcss={phoneOnly}>
+        <Heading as="span" size="medium">
+          {value}
+        </Heading>
+      </Box>
+      <Box xcss={widerOnly}>
+        <Heading as="span" size="xxlarge">
+          {value}
+        </Heading>
+      </Box>
+      {emptyText && (
+        <Text size="small" color={color}>
+          {emptyText}
+        </Text>
+      )}
+    </Stack>
+  </Box>
+);
+
+// Counts only the viewer's own departments
+const StatusTiles = ({ myDepartments }) => {
+  const count = (status) => myDepartments.filter((department) => department.status === status).length;
+  const overdue = count('overdue');
+  const waiting = count('waiting');
+  return (
+    <Inline space="space.100" alignBlock="stretch">
+      <StatusTile
+        style={overdueTile}
+        color="color.text.danger"
+        label="Overdue"
+        value={String(overdue)}
+        emptyText={overdue === 0 && 'Nobody overdue'}
+      />
+      <StatusTile
+        style={waitingTile}
+        color="color.text.accent.blue.bolder"
+        label="Waiting"
+        value={String(waiting)}
+        emptyText={waiting === 0 && 'Nobody still waiting'}
+      />
+      <StatusTile
+        style={onPaperTile}
+        color="color.text.success"
+        label="On paper"
+        value={`${count('acknowledged')} of ${myDepartments.length}`}
+      />
+    </Inline>
+  );
+};
+
+// ----- Acknowledge messages -----
 // "ack" remembers the last Acknowledge press: { departmentId, state, text }.
 // state is 'saving', 'failed' (couldn't save), 'refused' (not allowed) or 'beaten' (someone was first).
 
-// One short line saying who acknowledged, when and how
-const AcknowledgedText = ({ department }) => {
-  const { acknowledgedBy, acknowledgedHow, acknowledgedTime } = department;
-  let text = `${acknowledgedBy} acknowledged at ${acknowledgedTime}.`; // agent or in advance
-  if (acknowledgedHow === 'portal') text = `${acknowledgedBy} acknowledged at ${acknowledgedTime} from the portal.`;
-  if (acknowledgedHow === 'board') text = `Recorded on the board at ${acknowledgedTime} for ${acknowledgedBy}.`;
-  return <Text>{text}</Text>;
+const AckMessage = ({ result, lead }) => {
+  if (result?.state === 'failed') {
+    const text =
+      "Couldn't save your acknowledgement. Your phone may have lost signal. Try again" +
+      (lead?.extension ? `, or call the incident lead at ext ${lead.extension}.` : '.');
+    return (
+      <SectionMessage appearance="error">
+        <Text>{text}</Text>
+      </SectionMessage>
+    );
+  }
+  if (result?.state === 'refused') {
+    return (
+      <SectionMessage appearance="error">
+        <Text>{result.text}</Text>
+      </SectionMessage>
+    );
+  }
+  if (result?.state === 'beaten') {
+    return (
+      <SectionMessage appearance="information">
+        <Text>{result.text}</Text>
+      </SectionMessage>
+    );
+  }
+  return null;
 };
 
-// isOneOfSeveral: this person has more than one department, so buttons say which one
-const YourDepartment = ({ department, banner, ack, onAcknowledge, isOneOfSeveral }) => {
-  const { name, status, role, coordinator } = department;
-  const result = ack?.departmentId === department.id ? ack : null;
-  const lead = banner.incidentLead;
-  const failedText =
-    "Couldn't save your acknowledgement. Your phone may have lost signal. Try again" +
-    (lead?.extension ? `, or call the incident lead at ext ${lead.extension}.` : '.');
+// ----- Needs you now -----
 
-  let lozenge = <Lozenge>Waiting</Lozenge>;
-  let heading = `${name}: switch to paper now`;
-  let buttonText = isOneOfSeveral ? `Acknowledge for ${name}` : 'Acknowledge';
-  if (status === 'overdue') {
-    lozenge = <Lozenge appearance="removed">Overdue</Lozenge>;
-    heading = `${name}: overdue, please acknowledge now`;
-    if (role === 'backup') {
-      heading = `${name}: overdue, backup coordinator please acknowledge`;
-      buttonText = `Acknowledge for ${name}`;
-    }
-  }
-  if (status === 'acknowledged') {
-    lozenge = <Lozenge appearance="success">Acknowledged</Lozenge>;
-    heading = `${name} is on paper`;
-  }
+// The one line under the department's name
+const featuredLine = (department, banner) => {
+  const { name, status, role, coordinator, backup, escalatedTime } = department;
+  if (role === 'backup') return `${coordinator.name}${extensionText(coordinator)} hasn't acknowledged. You're ${name}'s backup.`;
+  if (status === 'waiting') return `Due at ${banner.deadlineTime} · ${formatMinutes(banner.minutesLeft)} left.`;
+  if (!backup) return `${name} has no backup, so only you can acknowledge.`;
+  if (escalatedTime) return `Was due at ${banner.deadlineTime}. Your backup was asked at ${escalatedTime}.`;
+  return `Was due at ${banner.deadlineTime}.`; // the 5-minute check hasn't asked the backup yet
+};
 
+// One label and value in the grey strip
+const InfoItem = ({ label, value }) => (
+  <Stack space="space.025">
+    <Text size="small" color="color.text.subtle">
+      {label}
+    </Text>
+    {/* A small Heading, because bold Text doesn't show as bold in the help center.
+        "span" so the value isn't listed as a page heading. */}
+    <Heading as="span" size="xsmall">
+      {value}
+    </Heading>
+  </Stack>
+);
+
+const FeaturedCard = ({ department, banner, result, onAcknowledge, onOpenProcedure }) => {
+  const { name, status, role, coordinator, backup } = department;
+  const isOverdue = status === 'overdue';
   return (
-    <Box xcss={departmentCard}>
-      <Stack space="space.150">
-        <Inline spread="space-between" alignBlock="center" space="space.100">
-          <Text size="small" color="color.text.subtle">{`Your department · ${name}`}</Text>
-          {lozenge}
+    <Box xcss={isOverdue ? overdueCard : waitingCard}>
+      <Stack space="space.200">
+        <Inline space="space.200" alignBlock="start">
+          <InitialsTile name={name} style={bigInitials} color="color.text.danger" size="large" />
+          <Box xcss={fillRest}>
+            <Stack space="space.050">
+              <Text size="small" color="color.text.subtle">
+                Your department
+              </Text>
+              <Inline space="space.100" alignBlock="center" shouldWrap>
+                <Heading as="h4" size="medium">
+                  {name}
+                </Heading>
+                {isOverdue ? (
+                  <Lozenge appearance="removed">{`${formatMinutes(banner.minutesLate).toUpperCase()} LATE`}</Lozenge>
+                ) : (
+                  <Lozenge appearance="inprogress">{`${formatMinutes(banner.minutesLeft).toUpperCase()} LEFT`}</Lozenge>
+                )}
+              </Inline>
+              <Text>{featuredLine(department, banner)}</Text>
+            </Stack>
+          </Box>
         </Inline>
-        <Heading as="h3" size="small">
-          {heading}
-        </Heading>
-        {status === 'acknowledged' && <AcknowledgedText department={department} />}
-        {status === 'overdue' && role === 'backup' && (
-          <Text>{`${coordinator.name}${extensionText(coordinator)} hasn't acknowledged. You're ${name}'s backup.`}</Text>
-        )}
-        {status === 'waiting' && <Chip>{`Acknowledge by ${banner.deadlineTime} · ${banner.minutesLeft} min left`}</Chip>}
-        {status === 'overdue' && <Chip>{`Was due at ${banner.deadlineTime} · ${formatMinutes(banner.minutesLate)} late`}</Chip>}
-        {result?.state === 'failed' && (
-          <SectionMessage appearance="error">
-            <Text>{failedText}</Text>
-          </SectionMessage>
-        )}
-        {result?.state === 'refused' && (
-          <SectionMessage appearance="error">
-            <Text>{result.text}</Text>
-          </SectionMessage>
-        )}
-        {result?.state === 'beaten' && (
-          <SectionMessage appearance="information">
-            <Text>{result.text}</Text>
-          </SectionMessage>
-        )}
-        {status !== 'acknowledged' && (
-          <Stack space="space.050">
-            {/* Full width for thumbs. While saving it shows a spinner and can't be pressed again. */}
+        <Box xcss={infoStrip}>
+          <Inline space="space.300" rowSpace="space.100" shouldWrap>
+            <InfoItem label="Procedure" value={procedureSummary(department)} />
+            {/* A backup sees the coordinator here instead of themselves */}
+            {role === 'backup' ? (
+              <InfoItem label="Coordinator" value={nameAndExtension(coordinator)} />
+            ) : (
+              <InfoItem label="Backup" value={backup ? nameAndExtension(backup) : 'None set up'} />
+            )}
+            <InfoItem label="Due" value={banner.deadlineTime} />
+          </Inline>
+        </Box>
+        <AckMessage result={result} lead={banner.incidentLead} />
+        <Inline space="space.100" rowSpace="space.100" shouldWrap>
+          <Box xcss={buttonColumn}>
+            {/* While saving it shows a spinner and can't be pressed again */}
             <LoadingButton
               appearance="primary"
               shouldFitContainer
               isLoading={result?.state === 'saving'}
               onClick={() => onAcknowledge(department.id)}
             >
-              {result?.state === 'failed' ? 'Try again' : buttonText}
+              {result?.state === 'failed' ? 'Try again' : `Acknowledge for ${name}`}
             </LoadingButton>
-            {status === 'waiting' && (
-              <Text size="small" color="color.text.subtle">
-                {`Tells the incident team ${name} is on paper.`}
-              </Text>
-            )}
-          </Stack>
-        )}
+          </Box>
+          <Box xcss={buttonColumn}>
+            <Button shouldFitContainer onClick={() => onOpenProcedure(department.id)}>
+              Open procedure
+            </Button>
+          </Box>
+        </Inline>
       </Stack>
     </Box>
   );
 };
 
-const ProcedureCard = ({ department, lead }) => (
-  <Box xcss={procedureCard}>
-    <Stack space="space.200">
-      {/* label="" tells screen readers to skip the icon, because the title already says it */}
-      <Inline space="space.100" alignBlock="center">
-        <Icon glyph="page" label="" />
-        <Heading as="h3" size="small">
-          {`${department.name}: your paper procedure`}
-        </Heading>
-      </Inline>
-      {department.procedures.length === 0 && <Text>{`No approved procedure found for ${department.name}.`}</Text>}
-      {department.procedures.map((procedure) => (
-        <Stack key={procedure.systemId} space="space.100">
-          <Text weight="bold">
-            {`For ${procedure.systemName} · ${procedure.version} · approved ${formatDate(procedure.approvedOn)} by ${procedure.approvedBy}`}
+// ----- On paper -----
+
+// "On paper since 10:47 · recorded on the board for Carla Dimaano"
+const onPaperLine = ({ acknowledgedBy, acknowledgedHow, acknowledgedTime }) => {
+  let who = acknowledgedBy;
+  if (acknowledgedHow === 'board') who = `recorded on the board for ${acknowledgedBy}`;
+  if (acknowledgedHow === 'portal') who = `${acknowledgedBy}, from the portal`;
+  if (acknowledgedHow === 'advance') who = `${acknowledgedBy}, in advance`;
+  if (acknowledgedHow === 'agent') who = `${acknowledgedBy}, through Downtime Coach`;
+  return `On paper since ${acknowledgedTime} · ${who}`;
+};
+
+const OnPaperCard = ({ department, banner, result, onOpenProcedure }) => {
+  const first = department.procedures[0];
+  return (
+    <Box xcss={onPaperCard}>
+      <Stack space="space.150">
+        <Inline space="space.150" alignBlock="start">
+          <InitialsTile name={department.name} style={smallInitials} color="color.text.success" size="medium" />
+          <Box xcss={fillRest}>
+            <Stack space="space.050">
+              <Inline spread="space-between" alignBlock="center" space="space.100" shouldWrap>
+                <Heading as="h4" size="xsmall">
+                  {department.name}
+                </Heading>
+                <Lozenge appearance="success">ON PAPER</Lozenge>
+              </Inline>
+              <Text size="small" color="color.text.subtle">
+                {onPaperLine(department)}
+              </Text>
+            </Stack>
+          </Box>
+        </Inline>
+        {/* "Someone acknowledged just before you" shows here, because the card has moved to this list */}
+        <AckMessage result={result} lead={banner.incidentLead} />
+        <Inline spread="space-between" alignBlock="center" space="space.100" shouldWrap>
+          <Text size="small" color="color.text.subtle">
+            {first ? `Procedure · ${first.steps.length} ${pick(first.steps.length, 'step', 'steps')}` : 'Procedure · none found'}
           </Text>
-          {/* SAMPLE label first, then the step count, on one row.
-              maxWidth="100%" lets the label use the card's full width instead of the usual 200 px. */}
-          <Inline space="space.100" alignBlock="center" shouldWrap>
-            {procedure.label && (
-              <Lozenge isBold maxWidth="100%">
-                {procedure.label}
-              </Lozenge>
-            )}
-            <Chip>{`${procedure.steps.length} ${pick(procedure.steps.length, 'step', 'steps')}`}</Chip>
-          </Inline>
-          {/* Each step: a numbered circle, then the step text, with a thin line between steps */}
-          <Stack space="space.100">
-            {procedure.steps.map((step, index) => (
-              <Stack key={index} space="space.100">
-                {index > 0 && <Box xcss={stepDivider} />}
-                <Inline space="space.100" alignBlock="start">
-                  <Box xcss={stepNumber}>
-                    {/* "span" avoids the extra space Jira puts above a paragraph */}
-                    <Inline alignInline="center" alignBlock="center">
-                      <Text as="span" size="small" weight="bold" color="color.text.inverse">
-                        {String(index + 1)}
-                      </Text>
-                    </Inline>
-                  </Box>
-                  <Box xcss={stepText}>
-                    <Text>{step}</Text>
-                  </Box>
-                </Inline>
-              </Stack>
-            ))}
-          </Stack>
+          <Button appearance="subtle" onClick={() => onOpenProcedure(department.id)}>
+            Open procedure
+          </Button>
+        </Inline>
+      </Stack>
+    </Box>
+  );
+};
+
+// ----- Procedure (inside the Modal, a pop-up window) -----
+
+const ProcedureDetails = ({ department, lead }) => (
+  <Stack space="space.200">
+    {department.procedures.length === 0 && <Text>{`No approved procedure found for ${department.name}.`}</Text>}
+    {department.procedures.map((procedure) => (
+      <Stack key={procedure.systemId} space="space.100">
+        <Text weight="bold">
+          {`For ${procedure.systemName} · ${procedure.version} · approved ${formatDate(procedure.approvedOn)} by ${procedure.approvedBy}`}
+        </Text>
+        {/* SAMPLE label first, then the step count, on one row.
+            maxWidth="100%" lets the label use the full width instead of the usual 200 px. */}
+        <Inline space="space.100" alignBlock="center" shouldWrap>
+          {procedure.label && (
+            <Lozenge isBold maxWidth="100%">
+              {procedure.label}
+            </Lozenge>
+          )}
+          <Chip>{`${procedure.steps.length} ${pick(procedure.steps.length, 'step', 'steps')}`}</Chip>
+        </Inline>
+        {/* Each step: a numbered circle, then the step text, with a thin line between steps */}
+        <Stack space="space.100">
+          {procedure.steps.map((step, index) => (
+            <Stack key={index} space="space.100">
+              {index > 0 && <Box xcss={stepDivider} />}
+              <Inline space="space.100" alignBlock="start">
+                <Box xcss={stepNumber}>
+                  {/* "span" avoids the extra space Jira puts above a paragraph */}
+                  <Inline alignInline="center" alignBlock="center">
+                    <Text as="span" size="small" weight="bold" color="color.text.inverse">
+                      {String(index + 1)}
+                    </Text>
+                  </Inline>
+                </Box>
+                <Box xcss={stepText}>
+                  <Text>{step}</Text>
+                </Box>
+              </Inline>
+            </Stack>
+          ))}
         </Stack>
-      ))}
-      <LeadBox lead={lead} />
-    </Stack>
-  </Box>
+      </Stack>
+    ))}
+    <LeadBox lead={lead} />
+  </Stack>
 );
 
 // For everyone who isn't a coordinator or backup of an active department
@@ -302,6 +555,7 @@ const WhatThisMeans = ({ banner }) => (
 const App = () => {
   const [banner, setBanner] = useState(null); // the last data that loaded, or null
   const [ack, setAck] = useState(null); // the last Acknowledge press and its result
+  const [openProcedureId, setOpenProcedureId] = useState(null); // department whose procedure is open, or null
   // Department IDs in the order their cards are shown. A "ref" is remembered between
   // refreshes without redrawing the page. It starts empty and is filled in below.
   const cardOrder = useRef([]);
@@ -362,58 +616,94 @@ const App = () => {
     .map((department) => department.id);
   cardOrder.current = [...keptIds, ...newIds];
   const sortedDepartments = cardOrder.current.map((id) => myDepartments.find((department) => department.id === id));
-  const anyAcknowledged = myDepartments.some((department) => department.status === 'acknowledged');
+  const needsYou = sortedDepartments.filter((department) => department.status !== 'acknowledged');
+  const onPaper = sortedDepartments.filter((department) => department.status === 'acknowledged');
+  // The procedure pop-up follows the latest data, and closes if its department is no longer listed
+  const openDepartment = myDepartments.find((department) => department.id === openProcedureId);
+  const resultFor = (department) => (ack?.departmentId === department.id ? ack : null);
 
   return (
     <Stack alignInline="center">
       <Box xcss={contentStyle}>
-        <Stack space="space.200">
-          <Box xcss={alertStyle}>
-            <Stack space="space.200">
-              <Inline space="space.100" alignBlock="center">
-                <StateBadge isDrill={activation.type === 'drill'} />
-                <Text weight="bold" color="color.text.inverse">
-                  Fallback
-                </Text>
-              </Inline>
-              <Stack space="space.050">
-                <Heading as="h2" size="medium" color="color.text.inverse">
-                  {`${activation.systemNames} ${pick(activation.systemCount, 'is', 'are')} down`}
-                </Heading>
-                <Text color="color.text.inverse">{subtitle}</Text>
-                {anyAcknowledged && (
-                  <Text color="color.text.inverse">
-                    {`Keep using paper until Fallback says ${activation.systemNames} ${pick(activation.systemCount, 'is', 'are')} back.`}
-                  </Text>
-                )}
-              </Stack>
-              {myDepartments.length === 0 && <WhatThisMeans banner={banner} />}
+        <Stack space="space.300">
+          <HeaderCard activation={activation} subtitle={subtitle} lead={banner.incidentLead} />
+          {myDepartments.length === 0 && <WhatThisMeans banner={banner} />}
+          {myDepartments.length > 0 && <StatusTiles myDepartments={myDepartments} />}
+
+          {needsYou.length > 0 && (
+            <Stack space="space.150">
+              <SectionHeading title="Needs you now" count={needsYou.length} badgeAppearance="important" />
               {/* Two cards per row; "stretch" makes the two the same height */}
-              {inPairs(sortedDepartments).map((pair) => (
+              {inPairs(needsYou).map((pair) => (
                 <Inline key={pair[0].id} space="space.200" alignBlock="stretch" shouldWrap>
                   {pair.map((department) => (
-                    <YourDepartment
+                    <FeaturedCard
                       key={department.id}
                       department={department}
                       banner={banner}
-                      ack={ack}
+                      result={resultFor(department)}
                       onAcknowledge={acknowledge}
-                      isOneOfSeveral={myDepartments.length > 1}
+                      onOpenProcedure={setOpenProcedureId}
                     />
                   ))}
                 </Inline>
               ))}
             </Stack>
-          </Box>
-          {inPairs(sortedDepartments).map((pair) => (
-            <Inline key={pair[0].id} space="space.200" alignBlock="stretch" shouldWrap>
-              {pair.map((department) => (
-                <ProcedureCard key={department.id} department={department} lead={banner.incidentLead} />
+          )}
+
+          {onPaper.length > 0 && (
+            <Stack space="space.150">
+              <SectionHeading title="On paper" count={onPaper.length} badgeAppearance="success" />
+              {inPairs(onPaper).map((pair) => (
+                <Inline key={pair[0].id} space="space.200" alignBlock="stretch" shouldWrap>
+                  {pair.map((department) => (
+                    <OnPaperCard
+                      key={department.id}
+                      department={department}
+                      banner={banner}
+                      result={resultFor(department)}
+                      onOpenProcedure={setOpenProcedureId}
+                    />
+                  ))}
+                </Inline>
               ))}
-            </Inline>
-          ))}
+              <Box xcss={blueBox}>
+                <Text color="color.text.accent.blue.bolder">
+                  {`Keep using paper until Fallback says ${activation.systemNames} ${pick(activation.systemCount, 'is', 'are')} back.`}
+                </Text>
+              </Box>
+            </Stack>
+          )}
         </Stack>
       </Box>
+
+      <ModalTransition>
+        {openDepartment && (
+          <Modal onClose={() => setOpenProcedureId(null)}>
+            <ModalHeader>
+              <ModalTitle>{`${openDepartment.name}: your paper procedure`}</ModalTitle>
+            </ModalHeader>
+            <ModalBody>
+              <ProcedureDetails department={openDepartment} lead={banner.incidentLead} />
+            </ModalBody>
+            <ModalFooter>
+              <Button onClick={() => setOpenProcedureId(null)}>Close</Button>
+              {/* Closes the pop-up first, so the spinner or any message shows on the card behind it */}
+              {openDepartment.status !== 'acknowledged' && (
+                <Button
+                  appearance="primary"
+                  onClick={() => {
+                    setOpenProcedureId(null);
+                    acknowledge(openDepartment.id);
+                  }}
+                >
+                  {`Acknowledge for ${openDepartment.name}`}
+                </Button>
+              )}
+            </ModalFooter>
+          </Modal>
+        )}
+      </ModalTransition>
     </Stack>
   );
 };
