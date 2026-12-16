@@ -25,6 +25,22 @@ modules:
         function: setup-resolver
       render: native
       title: Fallback setup
+  # Incident panel (task #26). People who can edit the incident add it with the icon button;
+  # Jira admins can also choose "Show for all work items".
+  jira:issuePanel:
+    - key: incident-panel
+      resource: incident-panel
+      # Its own backend, so the panel can't call the command board's or setup's actions
+      resolver:
+        function: incident-panel-resolver
+      render: native
+      title: Fallback
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+      # Only hides the panel on other issue types. The backend checks the type itself too.
+      displayConditions:
+        issueType:
+          - Incident
+          - '[System] Incident'
   rovo:agent:
     - key: downtime-coach
       name: Downtime Coach
@@ -78,6 +94,9 @@ modules:
     # Backend for the portal banner only (task #32)
     - key: portal-resolver
       handler: index.portalHandler
+    # Backend for the incident panel only (task #26)
+    - key: incident-panel-resolver
+      handler: index.incidentPanelHandler
 resources:
   - key: main
     path: src/frontend/index.jsx
@@ -85,6 +104,8 @@ resources:
     path: src/frontend/portal-ack.jsx
   - key: setup
     path: src/frontend/setup/index.jsx
+  - key: incident-panel
+    path: src/frontend/incident-panel.jsx
 permissions:
   scopes:
     # Read Jira issues and their fields, such as an incident's "Affected services" (decided in task #17)
