@@ -1,26 +1,207 @@
 // Backend for the incident panel on Jira incidents (task #26).
-// Step 1: only reads the incident's key and issue type, to check this works.
+// Step 2: while an incident has no downtime yet, the incident team can start one here,
+// choosing the system by hand when Fallback can't match the incident's affected service.
+// The incident's key comes from Forge (context), never from what the page sends.
 
 import Resolver from '@forge/resolver';
 import api, { route } from '@forge/api';
+import {
+  getActivation,
+  getSystem,
+  listAcknowledgements,
+  listDepartments,
+  listMappings,
+  listSystems,
+  saveSystem,
+} from '../storage';
+import { INCIDENT_TYPES, getServiceIds, startDowntime } from '../triggers/incident';
+import { joinNames, loadSystems } from './index';
+import { isJiraAdmin } from './setup';
 
 const resolver = new Resolver();
 
-// Reads the incident the panel is open on. The key comes from Forge (context), never from the page.
-// .asUser() makes Jira answer as the person viewing, so they only see issues they're allowed to see.
-// Returns { incidentKey, issueType }, or { error } (shown on the panel).
-resolver.define('getIncident', async ({ context }) => {
-  const incidentKey = context.extension?.issue?.key;
-  if (!incidentKey) return { error: "Forge didn't say which issue this panel is on." };
+const NOT_ALLOWED = 'Only Jira admins and people who can edit this incident can activate it.';
+const RESOLVED = 'This incident is already resolved, so there is nothing to activate.';
+const CHANGED = 'Something changed on this incident since the panel loaded. Check the panel again, then press Activate.';
 
-  // fields=issuetype asks Jira for just the issue type, not the whole issue
-  const response = await api.asUser().requestJira(route`/rest/api/3/issue/${incidentKey}?fields=issuetype`);
+// "No departments are mapped to Radiology images, ..." (shown when there is nobody to activate)
+const noDepartmentsText = (systemNames) =>
+  `No departments are mapped to ${systemNames}, so there is nothing to activate. ` +
+  'Map departments to it in Fallback setup, then come back here.';
+
+// The key of the issue the panel is open on
+const issueKeyFrom = (context) => {
+  const incidentKey = context.extension?.issue?.key;
+  if (!incidentKey) throw new Error('Forge sent no issue key to the incident panel');
+  return incidentKey;
+};
+
+// Reads the incident as it is now. expand=schema makes Jira also say what type each field is,
+// which getServiceIds needs to find the "Affected services" field.
+// .asUser() makes Jira answer as the person viewing, so they only see issues they're allowed to see.
+const readIncident = async (incidentKey) => {
+  const response = await api.asUser().requestJira(route`/rest/api/3/issue/${incidentKey}?expand=schema`);
+  if (!response.ok) throw new Error(`Couldn't read ${incidentKey} from Jira (status ${response.status})`);
+  return response.json();
+};
+
+const isIncident = (issue) => INCIDENT_TYPES.includes(issue.fields.issuetype.name.toLowerCase());
+const isResolved = (issue) => issue.fields.status.statusCategory.key === 'done';
+
+// Who may activate (docs/ARCHITECTURE.md, section 7): Jira admins, and the incident team,
+// meaning people who can edit the incident. .asUser() makes Jira answer about the person using the panel.
+const canChangeIncident = async (incidentKey) => {
+  if (await isJiraAdmin()) return true;
+  const response = await api
+    .asUser()
+    .requestJira(route`/rest/api/3/mypermissions?issueKey=${incidentKey}&permissions=EDIT_ISSUES`);
   if (!response.ok) {
-    console.error(`${incidentKey}: couldn't read the issue (status ${response.status})`);
-    return { error: `Couldn't read ${incidentKey} from Jira (status ${response.status}).` };
+    throw new Error(`Couldn't check edit permission on ${incidentKey} (status ${response.status})`);
   }
-  const issue = await response.json();
-  return { incidentKey, issueType: issue.fields.issuetype.name };
+  const data = await response.json();
+  return data.permissions?.EDIT_ISSUES?.havePermission === true;
+};
+
+// The systems whose Jira service ID is one of the incident's affected services. Same matching as the trigger.
+const matchSystems = (systems, serviceIds) => systems.filter((system) => serviceIds.includes(system.jiraServiceId));
+
+// Every department mapped to these systems, each listed once. Same as the trigger.
+const departmentIdsFor = (mappings, systemIds) => [
+  ...new Set(mappings.filter((mapping) => systemIds.includes(mapping.systemId)).map((mapping) => mapping.departmentId)),
+];
+
+// What the panel shows. state is one of:
+// - 'notIncident': not an incident (the display condition normally hides the panel already)
+// - 'started': this incident already has a downtime (step 3 replaces this with the full view)
+// - 'resolved': resolved without a downtime, so nothing to activate
+// - 'matched': a service matches a system, but Jira's event hasn't started the downtime yet
+// - 'unmatched': no service matches, so the incident team chooses the system
+// Only names are sent, never account IDs.
+resolver.define('getPanel', async ({ context }) => {
+  const incidentKey = issueKeyFrom(context);
+  const issue = await readIncident(incidentKey);
+  if (!isIncident(issue)) return { state: 'notIncident' };
+
+  const activation = await getActivation(incidentKey);
+  if (activation) {
+    const systems = await loadSystems(activation);
+    return {
+      state: 'started',
+      systemNames: joinNames(systems.map((system) => system.name)),
+      departmentCount: (await listAcknowledgements(incidentKey)).length,
+    };
+  }
+  if (isResolved(issue)) return { state: 'resolved' };
+
+  const serviceIds = getServiceIds(issue);
+  const [systems, mappings, departments, canActivate] = await Promise.all([
+    listSystems(),
+    listMappings(),
+    listDepartments(),
+    canChangeIncident(incidentKey),
+  ]);
+
+  // How many departments these systems reach, and their names: "Emergency, ICU and Ward 3B".
+  // A mapping whose department was deleted shows the department's ID.
+  const reach = (systemIds) => {
+    const departmentIds = departmentIdsFor(mappings, systemIds);
+    const names = departmentIds.map((id) => departments.find((department) => department.id === id)?.name ?? id);
+    return { departmentCount: departmentIds.length, departmentNames: joinNames(names.sort()) };
+  };
+
+  const matched = matchSystems(systems, serviceIds);
+  if (matched.length > 0) {
+    const systemNames = joinNames(matched.map((system) => system.name));
+    return {
+      state: 'matched',
+      canActivate,
+      systemNames,
+      systemCount: matched.length,
+      noDepartmentsText: noDepartmentsText(systemNames),
+      ...reach(matched.map((system) => system.id)),
+    };
+  }
+
+  return {
+    state: 'unmatched',
+    canActivate,
+    serviceCount: serviceIds.length,
+    // Only the incident team gets the form, so only they need the list of systems
+    systems: canActivate
+      ? systems
+          .map((system) => ({
+            id: system.id,
+            name: system.name,
+            // Nothing matched, so a saved service ID here always belongs to another service
+            isLinked: Boolean(system.jiraServiceId),
+            noDepartmentsText: noDepartmentsText(system.name),
+            ...reach([system.id]),
+          }))
+          .sort((a, b) => a.name.localeCompare(b.name))
+      : [],
+  };
+});
+
+// Links the incident's one service to the chosen system, so next time the trigger matches it by itself.
+// Runs only after the downtime has started, so a problem here never stops the activation.
+// Returns null when it worked, or the message to show when it didn't.
+const rememberService = async (system, serviceIds) => {
+  const notRemembered = `The downtime started, but the service wasn't remembered for ${system.name}.`;
+  if (serviceIds.length !== 1) return `${notRemembered} This incident doesn't list exactly one service.`;
+  if (system.jiraServiceId) {
+    return `${notRemembered} ${system.name} is already linked to another service. Change it in Fallback setup.`;
+  }
+  try {
+    await saveSystem({ ...system, jiraServiceId: serviceIds[0] });
+    return null;
+  } catch (error) {
+    console.error(`Couldn't remember the service for ${system.id}:`, error);
+    return `${notRemembered} Link it in Fallback setup.`;
+  }
+};
+
+// Starts the incident's downtime. payload: { systemId, remember }
+// systemId is only sent when a person chose the system ('unmatched'); for "Activate now" ('matched')
+// the systems come from the incident's affected services, like the trigger.
+// Returns { ok: true, systemNames, departmentCount, rememberProblem }, { alreadyStarted: true },
+// or { error } (shown on the panel).
+resolver.define('activate', async ({ payload, context }) => {
+  const incidentKey = issueKeyFrom(context);
+  if (!(await canChangeIncident(incidentKey))) return { error: NOT_ALLOWED };
+
+  // Read again, because things can change after the panel loaded
+  const issue = await readIncident(incidentKey);
+  if (!isIncident(issue)) return { error: 'Fallback only works on incidents.' };
+  if (await getActivation(incidentKey)) return { alreadyStarted: true };
+  if (isResolved(issue)) return { error: RESOLVED };
+
+  const serviceIds = getServiceIds(issue);
+  const matched = matchSystems(await listSystems(), serviceIds);
+  const pickedId = typeof payload?.systemId === 'string' ? payload.systemId : null;
+  // A service now matches though a system was chosen by hand, or the match is gone since "Activate now" showed
+  if ((matched.length > 0) === Boolean(pickedId)) return { error: CHANGED };
+
+  const picked = pickedId && (await getSystem(pickedId));
+  if (pickedId && !picked) return { error: 'That system no longer exists. Choose another one.' };
+  const systems = picked ? [picked] : matched;
+  const systemIds = systems.map((system) => system.id);
+  const departmentIds = departmentIdsFor(await listMappings(), systemIds);
+  if (departmentIds.length === 0) return { error: noDepartmentsText(joinNames(systems.map((system) => system.name))) };
+
+  // Who chose the system is saved only when a person chose it by hand
+  const started = await startDowntime(
+    incidentKey,
+    systemIds,
+    departmentIds,
+    picked ? { systemPickedByAccountId: context.accountId } : {}
+  );
+  if (!started) return { alreadyStarted: true };
+
+  // Sent back for "Lab orders is down. 4 departments were activated." A reload could miss
+  // departments saved a moment ago, because a list can be a moment out of date.
+  const summary = { systemNames: joinNames(systems.map((system) => system.name)), departmentCount: departmentIds.length };
+  if (!picked || payload?.remember !== true) return { ok: true, ...summary, rememberProblem: null };
+  return { ok: true, ...summary, rememberProblem: await rememberService(picked, serviceIds) };
 });
 
 export const handler = resolver.getDefinitions();
