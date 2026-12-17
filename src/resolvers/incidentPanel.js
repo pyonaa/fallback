@@ -2,11 +2,14 @@
 // Step 2: while an incident has no downtime yet, the incident team can start one here,
 // choosing the system by hand when Fallback can't match the incident's affected service.
 // Step 3: once the downtime has started, everyone who can see the incident sees how it is going.
+// Step 4: while it is live, the incident team can stand a department down and activate it again.
 // The incident's key comes from Forge (context), never from what the page sends.
 
 import Resolver from '@forge/resolver';
 import api, { route } from '@forge/api';
 import {
+  activateDepartmentAgain,
+  getAcknowledgement,
   getActivation,
   getDepartment,
   getRecoveryTask,
@@ -16,7 +19,9 @@ import {
   listDepartments,
   listMappings,
   listSystems,
+  saveAcknowledgement,
   saveSystem,
+  standDownDepartment,
 } from '../storage';
 import demoHospital from '../demo/demo-hospital.json';
 import { INCIDENT_TYPES, getServiceIds, startDowntime } from '../triggers/incident';
@@ -99,7 +104,8 @@ const timeLeftText = (deadline, now) => {
 };
 
 // Everything the panel shows once the incident has a downtime: live, recovering or closed.
-// Only names are sent, never account IDs.
+// Only names are sent, never account IDs. The one exception is who stood a department down,
+// which the screen shows with UI Kit's User component (it needs the account ID to look up the name).
 const buildDowntimeView = async (activation) => {
   // Same defaults as the Settings tab when nothing is saved yet
   const { ackDeadlineMinutes, timeZone } = (await getSettings()) ?? demoHospital.settings;
@@ -109,22 +115,36 @@ const buildDowntimeView = async (activation) => {
   const systems = await loadSystems(activation);
   const summary = { systemNames: joinNames(systems.map((system) => system.name)), systemCount: systems.length };
 
+  const isLive = activation.status === 'active';
   // Each department with its saved record. A department deleted since shows its ID as its name.
-  const departments = await Promise.all(
-    (await listAcknowledgements(activation.id)).map(async (acknowledgement) => {
-      const department = await getDepartment(acknowledgement.departmentId);
-      return { acknowledgement, department, name: department?.name ?? acknowledgement.departmentId };
-    })
-  );
+  // While live, each record is read again directly, because a list can be a moment out of date
+  // (a department stood down a moment ago must show as stood down). One that is gone is skipped.
+  const departments = (
+    await Promise.all(
+      (await listAcknowledgements(activation.id)).map(async (listed) => {
+        const acknowledgement = isLive ? await getAcknowledgement(activation.id, listed.departmentId) : listed;
+        if (!acknowledgement) return null;
+        const department = await getDepartment(acknowledgement.departmentId);
+        return { acknowledgement, department, name: department?.name ?? acknowledgement.departmentId };
+      })
+    )
+  ).filter(Boolean);
 
-  if (activation.status === 'active') {
+  if (isLive) {
     const deadlineAt = new Date(Date.parse(activation.startedAt) + ackDeadlineMinutes * 60 * 1000).toISOString();
     const rows = departments.map(({ acknowledgement, department, name }) => {
       // The 5-minute check can run late, so a department still waiting after the deadline counts as overdue
       const status =
         acknowledgement.status === 'waiting' && now >= Date.parse(deadlineAt) ? 'overdue' : acknowledgement.status;
       const backup = department?.backup;
-      let whoAndWhen = 'No longer affected'; // stood down
+      let whoAndWhen = 'No longer affected'; // stood down, when no stand-down time was saved
+      // "Stood down at 10:50 by", shown in grey with the person's name after it, when the time was saved
+      let stoodDownText = null;
+      let stoodDownByAccountId = null;
+      if (status === 'stood down' && acknowledgement.stoodDownAt) {
+        stoodDownByAccountId = acknowledgement.stoodDownByAccountId ?? null;
+        stoodDownText = `Stood down at ${when(acknowledgement.stoodDownAt)}${stoodDownByAccountId ? ' by' : ''}`;
+      }
       if (status === 'acknowledged') {
         const who = [acknowledgement.acknowledgedBy, ACKNOWLEDGED_HOW[acknowledgement.acknowledgedHow]];
         whoAndWhen = `${when(acknowledgement.acknowledgedAt)} · ${who.filter(Boolean).join(', ')}`;
@@ -139,13 +159,15 @@ const buildDowntimeView = async (activation) => {
         const dueTime = when(deadlineAt);
         whoAndWhen = department?.coordinator ? `${department.coordinator.name} · due at ${dueTime}` : `Due at ${dueTime}`;
       }
-      return { id: acknowledgement.departmentId, name, status, whoAndWhen };
+      return { id: acknowledgement.departmentId, name, status, whoAndWhen, stoodDownText, stoodDownByAccountId };
     });
     rows.sort((a, b) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status) || a.name.localeCompare(b.name));
 
     return {
       state: 'live',
       ...summary,
+      // Only decides whether Stand down and Activate again show; the backend checks again on each press
+      canChange: await canChangeIncident(activation.id),
       onPaperCount: rows.filter((row) => row.status !== 'stood down').length,
       isPicked: Boolean(activation.systemPickedByAccountId), // only whether a person chose it, never who
       startedTime: when(activation.startedAt),
@@ -334,6 +356,68 @@ resolver.define('activate', async ({ payload, context }) => {
   };
   if (!picked || payload?.remember !== true) return { ok: true, ...summary, rememberProblem: null };
   return { ok: true, ...summary, rememberProblem: await rememberService(picked, serviceIds) };
+});
+
+// ----- Stand down and Activate again (step 4) -----
+
+const NOT_ALLOWED_TO_CHANGE = 'Only Jira admins and people who can edit this incident can stand departments down.';
+const NOT_LIVE = 'This downtime is no longer live, so departments can no longer be stood down or activated again.';
+const NOT_PART = "That department isn't part of this downtime.";
+
+// The checks Stand down and Activate again share. Returns { activation, current }, where current is
+// the department's record read directly, or { error } (shown on the panel).
+const loadForChange = async (context, departmentId) => {
+  const incidentKey = issueKeyFrom(context);
+  if (!(await canChangeIncident(incidentKey))) return { error: NOT_ALLOWED_TO_CHANGE };
+  const activation = await getActivation(incidentKey);
+  if (activation?.status !== 'active') return { error: NOT_LIVE };
+  const current = typeof departmentId === 'string' && departmentId && (await getAcknowledgement(incidentKey, departmentId));
+  if (!current) return { error: NOT_PART };
+  return { activation, current };
+};
+
+// Stands a department down: it no longer needs to work on paper. payload: { departmentId }
+// Returns { ok: true } or { error }. Pressing twice is harmless: the first stand-down is kept.
+resolver.define('standDown', async ({ payload, context }) => {
+  const loaded = await loadForChange(context, payload?.departmentId);
+  if (loaded.error) return loaded;
+  const { current } = loaded;
+  if (current.status === 'stood down') return { ok: true }; // already stood down
+  if (!['waiting', 'overdue', 'acknowledged'].includes(current.status)) {
+    return { error: "This department can't be stood down." };
+  }
+
+  const result = await standDownDepartment(current, {
+    stoodDownAt: new Date().toISOString(),
+    stoodDownByAccountId: context.accountId,
+  });
+  // Not saved means someone stood it down at the same moment (fine), or the record is gone
+  if (!result.saved && !result.previous) return { error: NOT_PART };
+  return { ok: true };
+});
+
+// Brings a stood-down department back into the downtime, as it was before: acknowledged, overdue
+// or waiting. Its original deadline still counts. payload: { departmentId }
+// Returns { ok: true } or { error }. Pressing twice is harmless.
+resolver.define('activateAgain', async ({ payload, context }) => {
+  const loaded = await loadForChange(context, payload?.departmentId);
+  if (loaded.error) return loaded;
+  const { activation, current } = loaded;
+  if (current.status !== 'stood down') return { ok: true }; // already back in the downtime
+
+  const result = await activateDepartmentAgain(current);
+  // Not saved means someone activated it again at the same moment (fine), or the record is gone
+  if (!result.saved) return result.previous ? { ok: true } : { error: NOT_PART };
+
+  // Read the downtime again. If the incident was resolved in the meantime, recovery has started
+  // without this department: it would have no back-entry task and the downtime could never close.
+  // So the stood-down record is put back. Nothing else can change it now, because the downtime isn't live.
+  const now = await getActivation(activation.id);
+  if (now?.status !== 'active') {
+    await saveAcknowledgement(result.previous);
+    return { error: 'The incident was resolved just now, so this department stays stood down.' };
+  }
+  return { ok: true };
 });
 
 export const handler = resolver.getDefinitions();

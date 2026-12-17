@@ -3,6 +3,7 @@
 // choosing the system by hand when Fallback can't match the incident's affected service.
 // Step 3: once the downtime has started, it shows how it is going (live, recovering or closed)
 // and refreshes every 30 seconds, like the command board.
+// Step 4: while it is live, the incident team can stand a department down and activate it again.
 // The data comes from src/resolvers/incidentPanel.js.
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -16,6 +17,12 @@ import ForgeReconciler, {
   Label,
   LoadingButton,
   Lozenge,
+  Modal,
+  ModalBody,
+  ModalFooter,
+  ModalHeader,
+  ModalTitle,
+  ModalTransition,
   ProgressBar,
   RequiredAsterisk,
   SectionMessage,
@@ -23,6 +30,7 @@ import ForgeReconciler, {
   Spinner,
   Stack,
   Text,
+  User,
   xcss,
 } from '@forge/react';
 import { invoke, router } from '@forge/bridge';
@@ -78,16 +86,16 @@ const Pill = ({ style, children }) => (
   </Box>
 );
 
-// The navy strip: pills and a title on the first line, and an optional line under it
+// The navy strip: the pills on their own row, the title under them, and an optional line under that
 const Strip = ({ pills, title, detail }) => (
   <Box xcss={stripStyle}>
     <Stack space="space.100">
       <Inline space="space.100" alignBlock="center" shouldWrap>
         {pills}
-        <Text weight="bold" color="color.text.inverse">
-          {title}
-        </Text>
       </Inline>
+      <Text weight="bold" color="color.text.inverse">
+        {title}
+      </Text>
       {detail && (
         <Text size="small" color="color.text.inverse">
           {detail}
@@ -105,28 +113,87 @@ const STATUS_LOZENGE = {
   'stood down': { appearance: 'default', text: 'Stood down' },
 };
 
-const LIVE_HEAD = {
-  cells: [
-    { key: 'department', content: 'Department' },
-    { key: 'status', content: 'Status' },
-    { key: 'who', content: 'Who and when' },
-  ],
+const LIVE_HEAD_CELLS = [
+  { key: 'department', content: 'Department' },
+  { key: 'status', content: 'Status' },
+  { key: 'who', content: 'Who and when' },
+];
+
+// "Stood down at 10:50 by" and the person's name (UI Kit's User component), or the plain text
+const WhoAndWhen = ({ department }) => {
+  if (!department.stoodDownText) return <Text>{department.whoAndWhen}</Text>;
+  return (
+    <Inline space="space.050" alignBlock="center" shouldWrap>
+      <Text color="color.text.subtle">{department.stoodDownText}</Text>
+      {department.stoodDownByAccountId && <User accountId={department.stoodDownByAccountId} />}
+    </Inline>
+  );
 };
 
-// The downtime is running: who has switched to paper, who is late and who still has time
-const LiveView = ({ panel, notice }) => {
+// The last column: "Stand down", or "Activate again" on a stood-down row.
+// While one is saving, it shows a spinner and the others are turned off.
+const ChangeButton = ({ department, changingId, onPress }) => {
+  const isStoodDown = department.status === 'stood down';
+  return (
+    <LoadingButton
+      appearance={isStoodDown ? 'default' : 'subtle'}
+      isLoading={changingId === department.id}
+      isDisabled={changingId !== null && changingId !== department.id}
+      onClick={() => onPress(department)}
+    >
+      {isStoodDown ? 'Activate again' : 'Stand down'}
+    </LoadingButton>
+  );
+};
+
+// Asks first before the last department still on paper is stood down
+const ConfirmLastDialog = ({ onKeep, onStandDown }) => (
+  <Modal width="small" onClose={onKeep}>
+    <ModalHeader>
+      <ModalTitle>Stand down the last department?</ModalTitle>
+    </ModalHeader>
+    <ModalBody>
+      <Text>
+        No department will be on paper any more. The downtime stays open until the incident is resolved. You can undo
+        this with Activate again.
+      </Text>
+    </ModalBody>
+    <ModalFooter>
+      <Button appearance="subtle" onClick={onKeep}>
+        Keep it active
+      </Button>
+      <Button appearance="primary" onClick={onStandDown}>
+        Stand down
+      </Button>
+    </ModalFooter>
+  </Modal>
+);
+
+// The downtime is running: who has switched to paper, who is late and who still has time.
+// change: { changingId, error, confirmId, onPress, onKeep, onConfirm } (see App)
+const LiveView = ({ panel, notice, change }) => {
   const how = panel.isPicked ? 'Chosen by the incident team' : 'Matched from Affected services';
+  // The button column has no title and only shows for people who may stand departments down
+  const head = {
+    cells: panel.canChange ? [...LIVE_HEAD_CELLS, { key: 'change', content: '' }] : LIVE_HEAD_CELLS,
+  };
   const rows = panel.departments.map((department) => {
     const lozenge = STATUS_LOZENGE[department.status];
-    return {
-      key: department.id,
-      cells: [
-        { key: 'department', content: department.name },
-        { key: 'status', content: <Lozenge appearance={lozenge.appearance}>{lozenge.text}</Lozenge> },
-        { key: 'who', content: department.whoAndWhen },
-      ],
-    };
+    const cells = [
+      { key: 'department', content: department.name },
+      { key: 'status', content: <Lozenge appearance={lozenge.appearance}>{lozenge.text}</Lozenge> },
+      { key: 'who', content: <WhoAndWhen department={department} /> },
+    ];
+    if (panel.canChange) {
+      cells.push({
+        key: 'change',
+        content: <ChangeButton department={department} changingId={change.changingId} onPress={change.onPress} />,
+      });
+    }
+    return { key: department.id, cells };
   });
+  const anyStoodDown = panel.departments.some((department) => department.status === 'stood down');
+
   return (
     <Stack space="space.150">
       {notice}
@@ -135,12 +202,26 @@ const LiveView = ({ panel, notice }) => {
         title={`${panel.systemNames} ${isAre(panel.systemCount)} down · ${countText(panel.onPaperCount, 'department')} on paper`}
         detail={`${how} · since ${panel.startedTime} · deadline ${panel.deadlineTime}`}
       />
+      {/* Why the last Stand down or Activate again didn't work. The table stays as it was. */}
+      {change.error && (
+        <SectionMessage appearance="error">
+          <Text>{change.error}</Text>
+        </SectionMessage>
+      )}
       <Box xcss={tableScroll}>
-        <DynamicTable head={LIVE_HEAD} rows={rows} emptyView={<Text>No departments.</Text>} />
+        <DynamicTable head={head} rows={rows} emptyView={<Text>No departments.</Text>} />
       </Box>
+      {anyStoodDown && (
+        <Text size="small" color="color.text.subtle">
+          Stood-down departments get no back-entry task. Activate again brings them back into the downtime.
+        </Text>
+      )}
       <Stack alignInline="start">
         <OpenBoardButton />
       </Stack>
+      <ModalTransition>
+        {change.confirmId && <ConfirmLastDialog onKeep={change.onKeep} onStandDown={change.onConfirm} />}
+      </ModalTransition>
     </Stack>
   );
 };
@@ -289,8 +370,11 @@ const App = () => {
   // What Activate just started: { systemNames, systemCount, departmentCount }, or null.
   // Its one-line message shows until the next refresh if the loaded list is still missing departments.
   const [justActivated, setJustActivated] = useState(null);
+  const [changingId, setChangingId] = useState(null); // the department whose Stand down or Activate again is saving
+  const [changeError, setChangeError] = useState(null); // why the last Stand down or Activate again didn't work
+  const [confirmId, setConfirmId] = useState(null); // the last department on paper, while "Stand down the last…?" is open
   // A "ref" is remembered between redraws without causing one.
-  // isSavingNow lets the 30-second timer see whether Activate is saving right now.
+  // isSavingNow lets the 30-second timer see whether something is saving right now.
   const isSavingNow = useRef(false);
   // Counts the loads, so an older answer that arrives after a newer one is ignored
   const loadCount = useRef(0);
@@ -318,7 +402,7 @@ const App = () => {
   useEffect(() => {
     load();
     const timer = setInterval(() => {
-      if (isSavingNow.current) return; // no refresh while Activate is saving
+      if (isSavingNow.current) return; // no refresh while something is saving
       // The one-line message after Activate only lasts until this refresh
       load().then((loaded) => loaded && setJustActivated(null));
     }, 30 * 1000); // every 30 seconds
@@ -368,6 +452,34 @@ const App = () => {
       setSaveFailed(true); // the choices stay as they are, so "Try again" sends them again
     }
     setSaving(false);
+  };
+
+  // Saves Stand down ('standDown') or Activate again ('activateAgain') for one department, then reloads.
+  // If it doesn't work, the reason shows above the table and the table stays as it was.
+  const changeDepartment = async (action, departmentId) => {
+    setConfirmId(null);
+    setChangingId(departmentId);
+    setChangeError(null);
+    setSaving(true);
+    try {
+      // "invoke" calls standDown or activateAgain in src/resolvers/incidentPanel.js
+      const result = await invoke(action, { departmentId });
+      if (result.error) setChangeError(result.error);
+      await load();
+    } catch (error) {
+      console.error(`Couldn't ${action}:`, error);
+      setChangeError("Couldn't save. Check your connection and try again.");
+    }
+    setChangingId(null);
+    setSaving(false);
+  };
+
+  // A press on a row's button. Stand down happens straight away, because it can be undone,
+  // except for the last department still on paper: that one asks first.
+  const pressChange = (department) => {
+    if (department.status === 'stood down') changeDepartment('activateAgain', department.id);
+    else if (panel.onPaperCount === 1) setConfirmId(department.id);
+    else changeDepartment('standDown', department.id);
   };
 
   if (!panel && loadFailed) {
@@ -425,7 +537,17 @@ const App = () => {
   }
 
   // Everyone who can see the incident sees these, not only the incident team
-  if (panel.state === 'live') return <LiveView panel={panel} notice={noticeMessage} />;
+  if (panel.state === 'live') {
+    const change = {
+      changingId,
+      error: changeError,
+      confirmId,
+      onPress: pressChange,
+      onKeep: () => setConfirmId(null),
+      onConfirm: () => changeDepartment('standDown', confirmId),
+    };
+    return <LiveView panel={panel} notice={noticeMessage} change={change} />;
+  }
   if (panel.state === 'recovering') return <RecoveringView panel={panel} notice={noticeMessage} />;
   if (panel.state === 'closed') return <ClosedView panel={panel} notice={noticeMessage} />;
 
