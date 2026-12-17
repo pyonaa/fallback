@@ -107,6 +107,9 @@ const notYetSegment = xcss({ ...segmentSize, backgroundColor: 'color.background.
 // Schedule form: the date and the time share a row, on a phone too
 const halfRow = xcss({ flexGrow: 1, width: '0' });
 
+// Start drill footer: takes the full width, so the reason sits on the left and the buttons on the right
+const footerRow = xcss({ width: '100%' });
+
 // Status lanes and department cards.
 // On a phone (below 480 px) lanes, columns and cards take the full width with no minimum width,
 // so none is wider than the page. From 480 px up they share rows as before.
@@ -270,7 +273,17 @@ const PlannedBadge = () => (
 );
 
 // isPlanned: the planned board is showing, with its own buttons instead of Schedule and Start drill
-const Header = ({ activation, isAdmin, anythingRunning, onSchedule, isPlanned, onBack, onCancelPlan }) => (
+const Header = ({
+  activation,
+  isAdmin,
+  anythingRunning,
+  onSchedule,
+  isPlanned,
+  onBack,
+  onCancelPlan,
+  onStartDrill,
+  onEndDrill,
+}) => (
   <Inline spread="space-between" alignBlock="center" space="space.150" shouldWrap>
     <Inline space="space.150" alignBlock="center">
       <Heading as="h1">Command board</Heading>
@@ -284,14 +297,13 @@ const Header = ({ activation, isAdmin, anythingRunning, onSchedule, isPlanned, o
         </Button>
       )}
       {isPlanned && isAdmin && <Button onClick={onCancelPlan}>Cancel this downtime</Button>}
-      {/* Start drill and End drill don't do anything yet: drills are task #36 */}
       {/* Schedule downtime also shows during recovery, which can last a day */}
       {(!activation || activation.status === 'recovering') && !isPlanned && isAdmin && (
         <Button onClick={onSchedule}>Schedule downtime</Button>
       )}
       {!activation && !isPlanned && isAdmin && (
         <Stack space="space.050">
-          <Button appearance="primary" isDisabled={anythingRunning}>
+          <Button appearance="primary" isDisabled={anythingRunning} onClick={onStartDrill}>
             Start drill
           </Button>
           {anythingRunning && (
@@ -301,7 +313,9 @@ const Header = ({ activation, isAdmin, anythingRunning, onSchedule, isPlanned, o
           )}
         </Stack>
       )}
-      {activation?.type === 'drill' && activation.status === 'active' && <Button>End drill</Button>}
+      {activation?.type === 'drill' && activation.status === 'active' && isAdmin && (
+        <Button onClick={onEndDrill}>End drill</Button>
+      )}
       {activation?.incidentKey && (
         <Button onClick={() => router.navigate(`/browse/${activation.incidentKey}`)}>
           {`Open incident ${activation.incidentKey}`}
@@ -1222,6 +1236,275 @@ const CancelDowntimeDialog = ({ plan, onClose, onCancelled }) => {
   );
 };
 
+// ----- Drills (task #36) -----
+
+// "ICU has no backup coordinator. If ICU doesn't acknowledge within 10 minutes, nobody else can be asked."
+// With several departments it names them all in one sentence.
+const noBackupText = (names, minutes) => {
+  const within = `within ${countText(minutes, 'minute')}, nobody else can be asked.`;
+  return names.length === 1
+    ? `${names[0]} has no backup coordinator. If ${names[0]} doesn't acknowledge ${within}`
+    : `${joinNames(names)} have no backup coordinator. If they don't acknowledge ${within}`;
+};
+
+// A name with the work extension under it, for the Start drill table
+const ContactCell = ({ person }) => (
+  // "span" avoids the extra space Jira puts above a second paragraph
+  <Stack space="space.025">
+    <Text as="span">{person.name}</Text>
+    {person.extension && (
+      <Text as="span" size="small" color="color.text.subtle">
+        {`ext ${person.extension}`}
+      </Text>
+    )}
+  </Stack>
+);
+
+// The pop-up behind "Start drill". It loads the systems, their departments and the deadline when it opens.
+// onStarted runs after a successful start; it closes the pop-up and reloads the board, which then shows the drill.
+const StartDrillForm = ({ onClose, onStarted }) => {
+  const [options, setOptions] = useState(null); // { ackDeadlineMinutes, anythingRunning, systems } once loaded
+  const [loadError, setLoadError] = useState(null);
+  const [systemId, setSystemId] = useState(null); // the chosen system, or null
+  const [startError, setStartError] = useState(null);
+  const [starting, setStarting] = useState(false);
+
+  // "invoke" calls getDrillOptions in src/resolvers/index.js
+  const loadOptions = useCallback(() => {
+    setLoadError(null);
+    return invoke('getDrillOptions')
+      .then((result) => (result.error ? setLoadError(result.error) : setOptions(result)))
+      .catch((error) => {
+        console.error("Couldn't load the systems:", error);
+        setLoadError("Couldn't load the systems. Check your connection and try again.");
+      });
+  }, []);
+
+  useEffect(() => {
+    loadOptions();
+  }, [loadOptions]);
+
+  const start = async () => {
+    setStarting(true);
+    setStartError(null);
+    try {
+      // "invoke" calls startDrill in src/resolvers/index.js
+      const result = await invoke('startDrill', { systemId });
+      if (result.ok) {
+        await onStarted(); // the pop-up closes here, so nothing below should run
+        return;
+      }
+      setStartError(result.error);
+      // Something may have started while this was open: reload, so Start drill turns off with the reason
+      await loadOptions();
+    } catch (error) {
+      console.error("Couldn't start the drill:", error);
+      setStartError('Check your connection and try again.');
+    }
+    setStarting(false);
+  };
+
+  const system = options?.systems.find((item) => item.id === systemId);
+  const departments = system?.departments ?? [];
+  const noBackupNames = departments.filter((department) => !department.backup).map((department) => department.name);
+
+  // Why Start drill is turned off, shown next to it
+  let offReason = '';
+  if (options?.anythingRunning) offReason = 'Turned off: one drill or outage at a time.';
+  else if (system && departments.length === 0) offReason = 'Turned off: no departments to reach.';
+
+  const departmentRows = departments.map((department) => ({
+    key: department.id,
+    cells: [
+      { key: 'department', content: <Text weight="bold">{department.name}</Text> },
+      {
+        key: 'coordinator',
+        content: department.coordinator ? <ContactCell person={department.coordinator} /> : 'None set up',
+      },
+      {
+        key: 'backup',
+        // Lozenge shows it in capitals: NO BACKUP
+        content: department.backup ? (
+          <ContactCell person={department.backup} />
+        ) : (
+          <Lozenge appearance="inprogress">No backup</Lozenge>
+        ),
+      },
+    ],
+  }));
+
+  let body = <Spinner label="Loading the systems" />;
+  if (loadError) {
+    body = (
+      <SectionMessage appearance="error">
+        <Stack space="space.150" alignInline="start">
+          <Text>{loadError}</Text>
+          <Button onClick={loadOptions}>Try again</Button>
+        </Stack>
+      </SectionMessage>
+    );
+  } else if (options) {
+    body = (
+      <Stack space="space.200">
+        <Text>Practice only. Every screen and portal banner shows DRILL, and Fallback won't comment on incidents.</Text>
+
+        <Stack space="space.050">
+          <Label labelFor="drill-system">
+            System
+            <RequiredAsterisk />
+          </Label>
+          <Select
+            inputId="drill-system"
+            options={options.systems.map((item) => ({ label: item.name, value: item.id }))}
+            value={system ? { label: system.name, value: system.id } : null}
+            onChange={(chosen) => {
+              setSystemId(chosen?.value ?? null);
+              setStartError(null);
+            }}
+          />
+        </Stack>
+
+        {departments.length > 0 && (
+          <Stack space="space.100">
+            <Heading as="h3" size="small">
+              {`This drill will reach ${countText(departments.length, 'department')}`}
+            </Heading>
+            <DynamicTable
+              head={{
+                cells: [
+                  { key: 'department', content: 'Department' },
+                  { key: 'coordinator', content: 'Coordinator' },
+                  { key: 'backup', content: 'Backup' },
+                ],
+              }}
+              rows={departmentRows}
+            />
+          </Stack>
+        )}
+        {noBackupNames.length > 0 && (
+          <SectionMessage appearance="information">
+            <Text>{noBackupText(noBackupNames, options.ackDeadlineMinutes)}</Text>
+          </SectionMessage>
+        )}
+        {departments.length > 0 && (
+          <Text size="small" color="color.text.subtle">
+            {`Each department has ${countText(options.ackDeadlineMinutes, 'minute')} to acknowledge (set in Fallback setup). The drill runs until someone presses End drill.`}
+          </Text>
+        )}
+
+        {system && departments.length === 0 && (
+          <SectionMessage appearance="information">
+            <Text>
+              {`No departments are mapped to ${system.name} yet, so a drill wouldn't reach anyone. Map departments to it in Fallback setup first.`}
+            </Text>
+          </SectionMessage>
+        )}
+
+        {startError && (
+          <SectionMessage appearance="error">
+            <Text>{`Couldn't start the drill. ${startError}`}</Text>
+          </SectionMessage>
+        )}
+      </Stack>
+    );
+  }
+
+  return (
+    <Modal width="medium" onClose={onClose}>
+      <ModalHeader>
+        <ModalTitle>Start a drill</ModalTitle>
+      </ModalHeader>
+      <ModalBody>{body}</ModalBody>
+      <ModalFooter>
+        <Box xcss={footerRow}>
+          <Inline spread="space-between" alignBlock="center" space="space.100" shouldWrap>
+            <Text size="small" color="color.text.subtle">
+              {offReason}
+            </Text>
+            <Inline space="space.100">
+              <Button appearance="subtle" onClick={onClose}>
+                Cancel
+              </Button>
+              {/* While starting it shows a spinner and can't be pressed again */}
+              <LoadingButton
+                appearance="primary"
+                isLoading={starting}
+                isDisabled={!system || departments.length === 0 || options.anythingRunning}
+                onClick={start}
+              >
+                Start drill
+              </LoadingButton>
+            </Inline>
+          </Inline>
+        </Box>
+      </ModalFooter>
+    </Modal>
+  );
+};
+
+// Asks before ending a drill. board is the command board of the running drill.
+// onEnded runs after it ends; it closes the dialog and reloads the board, which then shows practice recovery.
+const EndDrillDialog = ({ board, onClose, onEnded }) => {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(null);
+
+  // Stood-down departments get no back-entry task, so they aren't counted
+  const reached = board.departments.filter((department) => department.status !== 'stood down');
+  const notYet = reached.filter((department) => department.status !== 'acknowledged').map((department) => department.name);
+  const total = countText(reached.length, 'department');
+  const who = reached.length === 1 ? 'The department gets' : `Each of the ${total} gets`;
+  const stillMissing = notYet.length === 0 ? '' : ` ${joinNames(notYet)} ${notYet.length === 1 ? "hasn't" : "haven't"}.`;
+
+  const end = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      // "invoke" calls endDrill in src/resolvers/index.js
+      const result = await invoke('endDrill', { activationId: board.activation.id });
+      if (result.ok) {
+        await onEnded(); // the dialog closes here, so nothing below should run
+        return;
+      }
+      setError(result.error);
+    } catch (failure) {
+      console.error("Couldn't end the drill:", failure);
+      setError("Couldn't end the drill. Check your connection and try again.");
+    }
+    setSaving(false);
+  };
+
+  return (
+    <Modal width="small" onClose={onClose}>
+      <ModalHeader>
+        <ModalTitle>End the drill?</ModalTitle>
+      </ModalHeader>
+      <ModalBody>
+        <Stack space="space.150">
+          <Text>
+            {`Practice recovery starts next. ${who} a back-entry task, logged as counts, due within ${countText(board.backEntryDeadlineHours, 'hour')}.`}
+          </Text>
+          <SectionMessage appearance="information">
+            <Text>{`${reached.length - notYet.length} of ${total} acknowledged.${stillMissing}`}</Text>
+          </SectionMessage>
+          {error && (
+            <SectionMessage appearance="error">
+              <Text>{error}</Text>
+            </SectionMessage>
+          )}
+        </Stack>
+      </ModalBody>
+      <ModalFooter>
+        <Button appearance="subtle" onClick={onClose}>
+          Keep running
+        </Button>
+        <LoadingButton appearance="primary" isLoading={saving} onClick={end}>
+          End drill
+        </LoadingButton>
+      </ModalFooter>
+    </Modal>
+  );
+};
+
 // ----- Upcoming planned downtime (task #30) -----
 
 const UpcomingPlan = ({ plan, isAdmin, onView, onCancel }) => (
@@ -1291,6 +1574,8 @@ const App = () => {
   const [isScheduleOpen, setIsScheduleOpen] = useState(false); // the Schedule downtime form
   const [cancelPlan, setCancelPlan] = useState(null); // the planned downtime whose Cancel dialog is open
   const [viewingPlanId, setViewingPlanId] = useState(null); // the planned downtime opened with View, or null
+  const [isStartDrillOpen, setIsStartDrillOpen] = useState(false); // the Start drill pop-up
+  const [isEndDrillOpen, setIsEndDrillOpen] = useState(false); // the End drill dialog
   // Counts the loads, so an older answer that arrives after a newer one is ignored.
   // A "ref" is remembered between redraws without causing one.
   const loadCount = useRef(0);
@@ -1461,6 +1746,30 @@ const App = () => {
           />
         )}
       </ModalTransition>
+      <ModalTransition>
+        {isStartDrillOpen && (
+          <StartDrillForm
+            onClose={() => setIsStartDrillOpen(false)}
+            onStarted={async () => {
+              setIsStartDrillOpen(false);
+              await load();
+            }}
+          />
+        )}
+      </ModalTransition>
+      <ModalTransition>
+        {/* Only while the board still shows a drill, so it closes if the drill is gone */}
+        {isEndDrillOpen && board.activation?.type === 'drill' && (
+          <EndDrillDialog
+            board={board}
+            onClose={() => setIsEndDrillOpen(false)}
+            onEnded={async () => {
+              setIsEndDrillOpen(false);
+              await load();
+            }}
+          />
+        )}
+      </ModalTransition>
     </React.Fragment>
   );
 
@@ -1535,6 +1844,7 @@ const App = () => {
           isAdmin={isAdmin}
           anythingRunning={board.anythingRunning}
           onSchedule={() => setIsScheduleOpen(true)}
+          onStartDrill={() => setIsStartDrillOpen(true)}
         />
         <Box xcss={whiteCard}>
           <Text>No active downtime</Text>
@@ -1583,7 +1893,7 @@ const App = () => {
   return (
     <Page>
       {refreshWarning}
-      <Header activation={board.activation} isAdmin={isAdmin} />
+      <Header activation={board.activation} isAdmin={isAdmin} onEndDrill={() => setIsEndDrillOpen(true)} />
       <Banner board={board} active={active} overdue={overdue} waiting={waiting} acknowledged={acknowledged} />
       <Inline space="space.200" alignBlock="stretch" shouldWrap>
         <Lane

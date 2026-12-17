@@ -331,7 +331,7 @@ const loadPlanned = async (activations, planId, timeZone, now) => {
 // and the plan only while that downtime is still scheduled.
 resolver.define('getCommandBoard', async ({ payload }) => {
   // Same defaults as the Settings tab when nothing is saved yet
-  const { ackDeadlineMinutes, timeZone } = (await getSettings()) ?? demoHospital.settings;
+  const { ackDeadlineMinutes, backEntryDeadlineHours, timeZone } = (await getSettings()) ?? demoHospital.settings;
   const formatTime = (isoTime) => formatClockTime(isoTime, timeZone);
 
   const now = Date.now();
@@ -411,6 +411,7 @@ resolver.define('getCommandBoard', async ({ payload }) => {
     recoveryTasks,
     minutesSinceStart: Math.max(0, Math.floor((now - startedAt) / 60000)),
     deadlineMinutes: ackDeadlineMinutes,
+    backEntryDeadlineHours, // for the End drill pop-up
     deadlineTime: formatTime(new Date(deadlineAt).toISOString()),
     deadlinePassed: now >= deadlineAt,
     // Rounded up, so the first overdue minute reads "1 min late", never 0
