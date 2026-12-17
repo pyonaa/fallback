@@ -24,6 +24,7 @@ import {
   updateActivationIfStatus,
 } from '../storage';
 import demoHospital from '../demo/demo-hospital.json';
+import { startRecovery } from '../triggers/incident';
 import { isJiraAdmin } from './setup';
 
 const resolver = new Resolver();
@@ -330,7 +331,7 @@ const loadPlanned = async (activations, planId, timeZone, now) => {
 // and the plan only while that downtime is still scheduled.
 resolver.define('getCommandBoard', async ({ payload }) => {
   // Same defaults as the Settings tab when nothing is saved yet
-  const { ackDeadlineMinutes, timeZone } = (await getSettings()) ?? demoHospital.settings;
+  const { ackDeadlineMinutes, backEntryDeadlineHours, timeZone } = (await getSettings()) ?? demoHospital.settings;
   const formatTime = (isoTime) => formatClockTime(isoTime, timeZone);
 
   const now = Date.now();
@@ -410,6 +411,7 @@ resolver.define('getCommandBoard', async ({ payload }) => {
     recoveryTasks,
     minutesSinceStart: Math.max(0, Math.floor((now - startedAt) / 60000)),
     deadlineMinutes: ackDeadlineMinutes,
+    backEntryDeadlineHours, // for the End drill pop-up
     deadlineTime: formatTime(new Date(deadlineAt).toISOString()),
     deadlinePassed: now >= deadlineAt,
     // Rounded up, so the first overdue minute reads "1 min late", never 0
@@ -826,6 +828,129 @@ resolver.define('cancelDowntime', async ({ payload }) => {
   }
 
   await removePlan(activation);
+  return { ok: true };
+});
+
+// ----- Drills (task #36) -----
+// A practice downtime marked DRILL, with no incident. Only Jira admins may start or end one
+// (docs/ARCHITECTURE.md, section 7), checked here because hiding a button is not enough.
+
+const DRILL_ADMIN_ONLY = 'Only Jira admins can start or end a drill.';
+
+// True while a downtime or drill is active or still in recovery. Only one may run at a time.
+const isRunning = (activation) => ['active', 'recovering'].includes(activation.status);
+
+// "Sam Reyes" with "2102", or null when there is nobody. Never the account ID.
+const contactFor = (person) => (person ? { name: person.name, extension: person.extension ?? null } : null);
+
+// What the Start drill pop-up needs: each system with the departments mapped to it
+// (with their coordinator and backup), the acknowledgement deadline, and whether anything is running.
+resolver.define('getDrillOptions', async () => {
+  if (!(await isJiraAdmin())) return { error: DRILL_ADMIN_ONLY };
+  const { ackDeadlineMinutes } = (await getSettings()) ?? demoHospital.settings;
+  const [systems, mappings, departments, activations] = await Promise.all([
+    listSystems(),
+    listMappings(),
+    listDepartments(),
+    listActivations(),
+  ]);
+  const byName = (a, b) => a.name.localeCompare(b.name);
+
+  return {
+    ackDeadlineMinutes,
+    anythingRunning: activations.some(isRunning),
+    systems: systems
+      .map((system) => ({
+        id: system.id,
+        name: system.name,
+        departments: mappings
+          .filter((mapping) => mapping.systemId === system.id)
+          .map((mapping) => departments.find((department) => department.id === mapping.departmentId))
+          .filter(Boolean) // skips a mapping whose department was deleted
+          .map(({ id, name, coordinator, backup }) => ({
+            id,
+            name,
+            coordinator: contactFor(coordinator),
+            backup: contactFor(backup),
+          }))
+          .sort(byName),
+      }))
+      .sort(byName),
+  };
+});
+
+// Starts a drill for one system: one "waiting" acknowledgement per mapped department,
+// then the drill itself as "active". payload: { systemId }. Returns { ok: true, id } or { error }.
+// Known limit: the "is anything running" check reads a list, which can be a moment out of date,
+// so two admins pressing Start drill at the very same moment could both start one.
+resolver.define('startDrill', async ({ payload }) => {
+  if (!(await isJiraAdmin())) return { error: DRILL_ADMIN_ONLY };
+  const systemId = typeof payload?.systemId === 'string' ? payload.systemId : '';
+  const system = systemId && (await getSystem(systemId));
+  if (!system) return { error: 'This system no longer exists. Reload the page and try again.' };
+
+  const [mappings, departments, activations] = await Promise.all([
+    listMappings(),
+    listDepartments(),
+    listActivations(),
+  ]);
+  if (activations.some(isRunning)) return { error: 'One downtime at a time. Finish the current one first.' };
+
+  // A mapping whose department was deleted is skipped, like in the pop-up
+  const departmentIds = mappings
+    .filter((mapping) => mapping.systemId === systemId)
+    .map((mapping) => mapping.departmentId)
+    .filter((departmentId) => departments.some((department) => department.id === departmentId));
+  if (departmentIds.length === 0) {
+    return { error: 'No departments are mapped to this system, so there is nobody to reach.' };
+  }
+
+  // "saving" keeps it hidden from the board, the portal and the 5-minute check until it is complete
+  const drill = { type: 'drill', systemIds: [systemId], status: 'saving' };
+
+  // Claims the next drill number first, like planned downtimes do. If another start took it, it tries the next one.
+  const usedNumbers = activations
+    .filter((item) => item.id.startsWith('drill-'))
+    .map((item) => Number(item.id.slice('drill-'.length)))
+    .filter(Number.isInteger);
+  const firstTry = Math.max(0, ...usedNumbers) + 1;
+  let id = null;
+  for (let tries = 0; tries < 10 && !id; tries += 1) {
+    const candidate = `drill-${firstTry + tries}`;
+    if (await createActivation({ id: candidate, ...drill })) id = candidate;
+  }
+  if (!id) throw new Error("Couldn't find a free drill number");
+
+  try {
+    // Saved over anything already under these keys: this drill number was just claimed,
+    // so anything found there could only be left over
+    await waitForAll(
+      departmentIds.map((departmentId) => saveAcknowledgement({ activationId: id, departmentId, status: 'waiting' }))
+    );
+    // The deadline counts from here, when the drill really starts
+    await saveActivation({ id, ...drill, startedAt: new Date().toISOString(), status: 'active' });
+  } catch (error) {
+    // Deletes its acknowledgements, then the drill, so nothing half-made is left behind
+    try {
+      await removePlan({ id, departmentIds });
+    } catch (cleanupError) {
+      console.error(`${id}: couldn't clean up after a failed start:`, cleanupError);
+    }
+    throw error;
+  }
+  console.log(`${id}: drill started for ${system.name}`, departmentIds);
+  return { ok: true, id };
+});
+
+// Ends a running drill and starts its practice recovery, the same as a resolved incident.
+// payload: { activationId }. Returns { ok: true } or { error }.
+// Pressing it twice is harmless: recovery tasks are only created if they don't exist yet.
+resolver.define('endDrill', async ({ payload }) => {
+  if (!(await isJiraAdmin())) return { error: DRILL_ADMIN_ONLY };
+  const activation = payload?.activationId && (await getActivation(payload.activationId));
+  if (activation?.type !== 'drill') return { error: 'This drill no longer exists. Reload the page.' };
+  if (activation.status !== 'active') return { ok: true }; // already ended, e.g. by another admin
+  await startRecovery(activation);
   return { ok: true };
 });
 
