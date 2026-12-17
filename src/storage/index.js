@@ -197,6 +197,83 @@ export const acknowledgeDepartment = async (current, fields) => {
   return { saved: true };
 };
 
+// True when someone acknowledged the department, or the 5-minute check marked it overdue,
+// between reading the record (current) and saving over it (previous is what was replaced)
+const changedSince = (current, previous) =>
+  previous.status !== current.status ||
+  previous.acknowledgedAt !== current.acknowledgedAt ||
+  previous.escalatedAt !== current.escalatedAt;
+
+// Stands down a waiting, overdue or acknowledged department (task #26): it no longer needs paper,
+// so escalation and recovery leave it out. current is the record as just read with getAcknowledgement.
+// fields: { stoodDownAt, stoodDownByAccountId }. Every other field is kept, so Activate again can restore it.
+// Returns { saved: true }, or { saved: false, previous } when it was already stood down or is gone.
+// Like acknowledgeDepartment, it saves and gets back the record it replaced, so an acknowledgement
+// or overdue mark saved at the same moment is never lost.
+export const standDownDepartment = async (current, fields) => {
+  const key = acknowledgementKey(current.activationId, current.departmentId);
+  // PREVIOUS makes Forge give back the value that this save replaced
+  const replaced = await kvs.set(
+    key,
+    { ...current, ...fields, status: 'stood down' },
+    { keyPolicy: 'OVERRIDE', returnValue: 'PREVIOUS' }
+  );
+  const previous = replaced?.value;
+
+  if (!previous || previous.status === 'stood down') {
+    // Someone stood it down first, so put their record back (with their time and name).
+    // If the record had been deleted in the meantime, delete ours too.
+    if (previous) await kvs.set(key, previous);
+    else await kvs.delete(key);
+    return { saved: false, previous };
+  }
+
+  // It was acknowledged or marked overdue after it was read, so keep that too
+  if (changedSince(current, previous)) await kvs.set(key, { ...previous, ...fields, status: 'stood down' });
+  return { saved: true };
+};
+
+// What a stood-down department goes back to: "acknowledged" if it had acknowledged,
+// else "overdue" if the 5-minute check had marked it, else "waiting". The stand-down fields are removed.
+const restoreFromStandDown = (record) => {
+  const restored = { ...record };
+  delete restored.stoodDownAt;
+  delete restored.stoodDownByAccountId;
+  restored.status = 'waiting';
+  if (record.escalatedAt) restored.status = 'overdue';
+  if (record.acknowledgedAt) restored.status = 'acknowledged';
+  return restored;
+};
+
+// Brings a stood-down department back into the downtime (Activate again, task #26).
+// current is the record as just read with getAcknowledgement.
+// Returns { saved: true, previous }, or { saved: false, previous } when it was no longer stood down
+// (someone activated it again first) or is gone. previous is the stood-down record that was replaced,
+// so the caller can put it back.
+// Like acknowledgeDepartment, it saves and gets back the record it replaced, so two presses
+// at the same moment can't undo each other.
+export const activateDepartmentAgain = async (current) => {
+  const key = acknowledgementKey(current.activationId, current.departmentId);
+  // PREVIOUS makes Forge give back the value that this save replaced
+  const replaced = await kvs.set(key, restoreFromStandDown(current), {
+    keyPolicy: 'OVERRIDE',
+    returnValue: 'PREVIOUS',
+  });
+  const previous = replaced?.value;
+
+  if (previous?.status !== 'stood down') {
+    // Someone activated it again first, so put their record back.
+    // If the record had been deleted in the meantime, delete ours too.
+    if (previous) await kvs.set(key, previous);
+    else await kvs.delete(key);
+    return { saved: false, previous };
+  }
+
+  // It was activated again, acknowledged and stood down again after it was read, so restore from that
+  if (changedSince(current, previous)) await kvs.set(key, restoreFromStandDown(previous));
+  return { saved: true, previous };
+};
+
 // ----- Recovery tasks: { activationId, departmentId, ... } -----
 
 export const saveRecoveryTask = (recoveryTask) =>
