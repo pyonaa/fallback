@@ -1323,11 +1323,11 @@ const StartDrillForm = ({ onClose, onStarted }) => {
       },
       {
         key: 'backup',
-        // Lozenge shows it in capitals: NO BACKUP
+        // Written in capitals, because this Lozenge doesn't change the case by itself
         content: department.backup ? (
           <ContactCell person={department.backup} />
         ) : (
-          <Lozenge appearance="inprogress">No backup</Lozenge>
+          <Lozenge appearance="inprogress">NO BACKUP</Lozenge>
         ),
       },
     ],
