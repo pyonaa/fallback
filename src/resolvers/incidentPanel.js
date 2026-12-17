@@ -1,12 +1,16 @@
 // Backend for the incident panel on Jira incidents (task #26).
 // Step 2: while an incident has no downtime yet, the incident team can start one here,
 // choosing the system by hand when Fallback can't match the incident's affected service.
+// Step 3: once the downtime has started, everyone who can see the incident sees how it is going.
 // The incident's key comes from Forge (context), never from what the page sends.
 
 import Resolver from '@forge/resolver';
 import api, { route } from '@forge/api';
 import {
   getActivation,
+  getDepartment,
+  getRecoveryTask,
+  getSettings,
   getSystem,
   listAcknowledgements,
   listDepartments,
@@ -14,8 +18,9 @@ import {
   listSystems,
   saveSystem,
 } from '../storage';
+import demoHospital from '../demo/demo-hospital.json';
 import { INCIDENT_TYPES, getServiceIds, startDowntime } from '../triggers/incident';
-import { joinNames, loadSystems } from './index';
+import { formatClockTime, formatDateTime, joinNames, loadSystems } from './index';
 import { isJiraAdmin } from './setup';
 
 const resolver = new Resolver();
@@ -70,9 +75,138 @@ const departmentIdsFor = (mappings, systemIds) => [
   ...new Set(mappings.filter((mapping) => systemIds.includes(mapping.systemId)).map((mapping) => mapping.departmentId)),
 ];
 
+// ----- The downtime, once it has started (step 3) -----
+
+// "10:52" for today, or "12 Dec, 10:52" for another day, on the hospital's clock.
+// "en-CA" writes dates as 2026-12-12, which makes two days easy to compare.
+const formatWhen = (isoTime, timeZone) => {
+  const dayOf = (time) => new Date(time).toLocaleDateString('en-CA', { timeZone });
+  return dayOf(isoTime) === dayOf(Date.now()) ? formatClockTime(isoTime, timeZone) : formatDateTime(isoTime, timeZone);
+};
+
+// How a department acknowledged, in the panel's words
+const ACKNOWLEDGED_HOW = { board: 'on the board', portal: 'from phone', agent: 'through Downtime Coach' };
+
+// Table order: the departments that need attention first
+const STATUS_ORDER = ['overdue', 'waiting', 'acknowledged', 'stood down'];
+
+// "22 h left to enter forms", "45 min left to enter forms", or "back-entry deadline passed"
+const timeLeftText = (deadline, now) => {
+  const minutesLeft = Math.ceil((Date.parse(deadline) - now) / 60000); // rounded up, so the last minute reads "1 min"
+  if (minutesLeft <= 0) return 'back-entry deadline passed';
+  if (minutesLeft < 60) return `${minutesLeft} min left to enter forms`;
+  return `${Math.floor(minutesLeft / 60)} h left to enter forms`;
+};
+
+// Everything the panel shows once the incident has a downtime: live, recovering or closed.
+// Only names are sent, never account IDs.
+const buildDowntimeView = async (activation) => {
+  // Same defaults as the Settings tab when nothing is saved yet
+  const { ackDeadlineMinutes, timeZone } = (await getSettings()) ?? demoHospital.settings;
+  const when = (isoTime) => formatWhen(isoTime, timeZone);
+  const now = Date.now();
+
+  const systems = await loadSystems(activation);
+  const summary = { systemNames: joinNames(systems.map((system) => system.name)), systemCount: systems.length };
+
+  // Each department with its saved record. A department deleted since shows its ID as its name.
+  const departments = await Promise.all(
+    (await listAcknowledgements(activation.id)).map(async (acknowledgement) => {
+      const department = await getDepartment(acknowledgement.departmentId);
+      return { acknowledgement, department, name: department?.name ?? acknowledgement.departmentId };
+    })
+  );
+
+  if (activation.status === 'active') {
+    const deadlineAt = new Date(Date.parse(activation.startedAt) + ackDeadlineMinutes * 60 * 1000).toISOString();
+    const rows = departments.map(({ acknowledgement, department, name }) => {
+      // The 5-minute check can run late, so a department still waiting after the deadline counts as overdue
+      const status =
+        acknowledgement.status === 'waiting' && now >= Date.parse(deadlineAt) ? 'overdue' : acknowledgement.status;
+      const backup = department?.backup;
+      let whoAndWhen = 'No longer affected'; // stood down
+      if (status === 'acknowledged') {
+        const who = [acknowledgement.acknowledgedBy, ACKNOWLEDGED_HOW[acknowledgement.acknowledgedHow]];
+        whoAndWhen = `${when(acknowledgement.acknowledgedAt)} · ${who.filter(Boolean).join(', ')}`;
+      } else if (status === 'overdue' && !backup) {
+        whoAndWhen = 'No backup to ask';
+      } else if (status === 'overdue' && acknowledgement.escalatedAt) {
+        whoAndWhen = `Backup ${backup.name} asked at ${when(acknowledgement.escalatedAt)}`;
+      } else if (status === 'overdue') {
+        whoAndWhen = 'Backup will be asked at the next 5-minute check';
+      } else if (status === 'waiting') {
+        // A deleted department has no coordinator to name
+        const dueTime = when(deadlineAt);
+        whoAndWhen = department?.coordinator ? `${department.coordinator.name} · due at ${dueTime}` : `Due at ${dueTime}`;
+      }
+      return { id: acknowledgement.departmentId, name, status, whoAndWhen };
+    });
+    rows.sort((a, b) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status) || a.name.localeCompare(b.name));
+
+    return {
+      state: 'live',
+      ...summary,
+      onPaperCount: rows.filter((row) => row.status !== 'stood down').length,
+      isPicked: Boolean(activation.systemPickedByAccountId), // only whether a person chose it, never who
+      startedTime: when(activation.startedAt),
+      deadlineTime: when(deadlineAt),
+      departments: rows,
+    };
+  }
+
+  // Back-entry tasks. Read one by one, like the board, because a direct read is always current.
+  // Stood-down departments have no task.
+  const withTasks = (
+    await Promise.all(
+      departments
+        .filter(({ acknowledgement }) => acknowledgement.status !== 'stood down')
+        .map(async (item) => {
+          const task = await getRecoveryTask(activation.id, item.acknowledgement.departmentId);
+          return task && { ...item, task };
+        })
+    )
+  ).filter(Boolean);
+
+  if (activation.status === 'recovering') {
+    // Every task gets the same deadline when recovery starts
+    const deadline = withTasks[0]?.task.deadline;
+    return {
+      state: 'recovering',
+      ...summary,
+      endedTime: when(activation.endedAt),
+      timeLeftText: deadline ? timeLeftText(deadline, now) : null,
+      tasks: withTasks
+        .map(({ acknowledgement, name, task }) => ({
+          id: acknowledgement.departmentId,
+          name,
+          formsEntered: task.formsEntered,
+          formsTotal: task.formsTotal,
+          doneTime: task.doneAt ? when(task.doneAt) : null,
+          neverAcknowledged: !acknowledgement.acknowledgedAt,
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    };
+  }
+
+  // Closed. No closing time is saved, so it is the last department's "done at".
+  // With every department stood down there are no tasks, and it closed when the incident was resolved.
+  // Saved times are ISO text (like "2026-12-14T02:52:00.000Z"), which sorts correctly as text.
+  const lastDoneAt = withTasks
+    .map(({ task }) => task.doneAt)
+    .filter(Boolean)
+    .sort()
+    .at(-1);
+  return {
+    state: 'closed',
+    ...summary,
+    closedTime: when(lastDoneAt ?? activation.endedAt),
+    finishedCount: withTasks.length, // 0 when every department was stood down
+  };
+};
+
 // What the panel shows. state is one of:
 // - 'notIncident': not an incident (the display condition normally hides the panel already)
-// - 'started': this incident already has a downtime (step 3 replaces this with the full view)
+// - 'live', 'recovering' or 'closed': this incident has a downtime (see buildDowntimeView)
 // - 'resolved': resolved without a downtime, so nothing to activate
 // - 'matched': a service matches a system, but Jira's event hasn't started the downtime yet
 // - 'unmatched': no service matches, so the incident team chooses the system
@@ -82,15 +216,9 @@ resolver.define('getPanel', async ({ context }) => {
   const issue = await readIncident(incidentKey);
   if (!isIncident(issue)) return { state: 'notIncident' };
 
+  // Everyone who can see the incident sees its downtime, not only the incident team
   const activation = await getActivation(incidentKey);
-  if (activation) {
-    const systems = await loadSystems(activation);
-    return {
-      state: 'started',
-      systemNames: joinNames(systems.map((system) => system.name)),
-      departmentCount: (await listAcknowledgements(incidentKey)).length,
-    };
-  }
+  if (activation) return buildDowntimeView(activation);
   if (isResolved(issue)) return { state: 'resolved' };
 
   const serviceIds = getServiceIds(issue);
@@ -163,7 +291,7 @@ const rememberService = async (system, serviceIds) => {
 // Starts the incident's downtime. payload: { systemId, remember }
 // systemId is only sent when a person chose the system ('unmatched'); for "Activate now" ('matched')
 // the systems come from the incident's affected services, like the trigger.
-// Returns { ok: true, systemNames, departmentCount, rememberProblem }, { alreadyStarted: true },
+// Returns { ok: true, systemNames, systemCount, departmentCount, rememberProblem }, { alreadyStarted: true },
 // or { error } (shown on the panel).
 resolver.define('activate', async ({ payload, context }) => {
   const incidentKey = issueKeyFrom(context);
@@ -199,7 +327,11 @@ resolver.define('activate', async ({ payload, context }) => {
 
   // Sent back for "Lab orders is down. 4 departments were activated." A reload could miss
   // departments saved a moment ago, because a list can be a moment out of date.
-  const summary = { systemNames: joinNames(systems.map((system) => system.name)), departmentCount: departmentIds.length };
+  const summary = {
+    systemNames: joinNames(systems.map((system) => system.name)),
+    systemCount: systems.length,
+    departmentCount: departmentIds.length,
+  };
   if (!picked || payload?.remember !== true) return { ok: true, ...summary, rememberProblem: null };
   return { ok: true, ...summary, rememberProblem: await rememberService(picked, serviceIds) };
 });
