@@ -18,7 +18,8 @@ import demoHospital from '../demo/demo-hospital.json';
 
 // Exact names only: "[System] Post-incident review" also has affected services,
 // but it must not start a downtime. Renamed or translated types aren't recognised.
-const INCIDENT_TYPES = ['incident', '[system] incident'];
+// The incident panel (task #26) uses this list too.
+export const INCIDENT_TYPES = ['incident', '[system] incident'];
 
 // Jira's name for the type of the "Affected services" field.
 // The field's ID is different on every site, so the code looks for this type instead.
@@ -36,11 +37,35 @@ const readIssue = async (issueKey) => {
 };
 
 // Returns the IDs of the services the incident affects. An empty field is null in Jira.
-const getServiceIds = (issue) =>
+// The issue must be read with expand=schema. The incident panel (task #26) uses this too.
+export const getServiceIds = (issue) =>
   Object.keys(issue.schema)
     .filter((fieldId) => issue.schema[fieldId].custom === SERVICE_FIELD_TYPE)
     .flatMap((fieldId) => issue.fields[fieldId] ?? [])
     .map((service) => service.id);
+
+// Starts an incident's downtime: one "waiting" acknowledgement per department, then the downtime itself.
+// Used by the trigger below and by the incident panel's Activate (task #26).
+// extraFields is added to the downtime, e.g. { systemPickedByAccountId } when a person chose the system.
+// Returns true if this call started it, or false if the downtime already existed.
+// The downtime is saved last. If something fails before that, running this again
+// fills in what is missing, because nothing saved earlier is overwritten.
+export const startDowntime = async (incidentKey, systemIds, departmentIds, extraFields = {}) => {
+  await Promise.all(
+    departmentIds.map((departmentId) =>
+      createAcknowledgement({ activationId: incidentKey, departmentId, status: 'waiting' })
+    )
+  );
+  return createActivation({
+    id: incidentKey,
+    type: 'unplanned',
+    systemIds,
+    incidentKey,
+    startedAt: new Date().toISOString(),
+    status: 'active',
+    ...extraFields,
+  });
+};
 
 // Ends a downtime and starts its recovery (task #31): one back-entry task per department,
 // with the deadline from Settings. Stood-down departments get no task.
@@ -117,19 +142,6 @@ export const handleIncident = async (event) => {
     return;
   }
 
-  // The downtime is saved last. If something fails before that, the next update
-  // to this incident runs all of this again and fills in what is missing.
-  await Promise.all(
-    departmentIds.map((departmentId) =>
-      createAcknowledgement({ activationId: incidentKey, departmentId, status: 'waiting' })
-    )
-  );
-  await createActivation({
-    id: incidentKey,
-    type: 'unplanned',
-    systemIds,
-    incidentKey,
-    startedAt: new Date().toISOString(),
-    status: 'active',
-  });
+  // If something fails, the next update to this incident runs all of this again
+  await startDowntime(incidentKey, systemIds, departmentIds);
 };
