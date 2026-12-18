@@ -91,9 +91,10 @@ A department mapped to more than one affected system gets one acknowledgement pe
 - Known limit: Activate again at the very moment the incident is resolved could leave the department without a back-entry task, so the downtime could not close.
 
 **Escalate (every 5 minutes)**
-1. Start any scheduled planned downtimes whose start time has passed, setting started at to now (see Activate (planned)).
-2. For each active activation, find departments still waiting past the deadline. Before any notification, save their status as "overdue" and the "escalated at" time, so a duplicate run doesn't notify twice.
-3. Then notify in this order:
+1. End any active planned downtime whose end time has passed and start its recovery, with ended at = now, up to 5 minutes after the scheduled end (see Recover). Only active planned downtimes are touched, never scheduled, saving or cancelling ones, drills or incidents. Like the start, the check first claims the status change (active to recovering), so two checks at the same moment can't both end it; if recovery then fails, it's set back to active and the next check tries again.
+2. Then start any scheduled planned downtimes whose start time has passed, setting started at to now (see Activate (planned)). Ends come first, so a downtime ending at 10:00 doesn't block the next one starting at 10:00.
+3. For each active activation, find departments still waiting past the deadline. Before any notification, save their status as "overdue" and the "escalated at" time, so a duplicate run doesn't notify twice.
+4. Then notify in this order:
    1. Mark the department overdue on the command board.
    2. Show "Overdue: backup coordinator, please acknowledge" in that department's portal banner.
    3. Add an incident comment naming the backup coordinator. Mention them only if they're a Jira user. Drills have no incident, so this step is skipped for drills.
