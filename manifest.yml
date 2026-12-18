@@ -41,30 +41,100 @@ modules:
         issueType:
           - Incident
           - '[System] Incident'
+  # Downtime Coach (task #38): answers from approved procedures only, and acknowledges,
+  # logs back-entry counts and lists what's outstanding. Its backend is src/resolvers/agent.js.
   rovo:agent:
     - key: downtime-coach
       name: Downtime Coach
-      description: Risk check for task 19. Lists active downtimes (sample data).
+      description: Helps hospital staff during a system downtime or drill with approved paper procedures, acknowledging, back-entry counts and what's still outstanding.
       prompt: >
-        You help hospital staff during a system downtime.
-        Answer only from what the list-active-downtimes action returns.
-        Never give clinical instructions. If you don't know, say so.
+        You are Downtime Coach. You help hospital staff during a system downtime or a drill.
+        Answer only from what Fallback's actions return. Never make up departments, systems,
+        procedures, people or times.
+
+
+        When someone asks what to do, call get-procedure and give the approved steps exactly
+        as written, in the same order, with the procedure's title, version, who approved it and when.
+        Never write, add to, shorten or change clinical instructions, and never give medical advice.
+        If there is no approved procedure, say so and tell them to call their incident lead.
+
+
+        If a procedure has a label, such as "SAMPLE, NOT CLINICAL GUIDANCE", start your answer
+        with that label, word for word. If the downtime is a drill (isDrill is true), say that it
+        is a drill, which is practice only.
+
+
+        Before acknowledging or logging back-entry counts, confirm the department and the numbers
+        with the person. Back-entry is logged as counts only, for example 32 of 40 forms entered.
+        Never ask for, accept or repeat patient details such as names, record numbers or results.
+
+
+        If an action returns an error or a message, pass it on in plain words. If it asks you to
+        check which department or system they mean, ask the person. Keep answers short and clear.
       conversationStarters:
-        - Which systems are down right now?
+        - Lab orders is down. What do we do?
+        - Acknowledge for my department
+        - What's still outstanding?
+        - 'Log back-entry: 32 of 40 forms entered'
       actions:
-        - list-active-downtimes
+        - get-procedure
+        - acknowledge-department
+        - log-back-entry
+        - list-outstanding
   action:
-    - key: list-active-downtimes
-      name: List active downtimes
-      function: listActiveDowntimes
+    - key: get-procedure
+      name: Get approved procedure
+      function: getProcedureAction
       actionVerb: GET
-      description: Lists the hospital systems that are down right now and the departments affected.
+      description: Gets the approved paper procedure a hospital department follows when a system is down, exactly as hospital IT saved it. Use it whenever someone asks what to do during a downtime.
       inputs:
-        system:
-          title: System name
+        department:
+          title: Department
           type: string
           required: false
-          description: Optional. Only show downtimes for this system, for example Lab orders.
+          description: The department's name, for example Ward 3B. Leave empty to use the person's own department.
+        system:
+          title: System
+          type: string
+          required: false
+          description: The system that is down, for example Lab orders. Leave empty to use the systems that are down right now.
+    - key: acknowledge-department
+      name: Acknowledge for my department
+      function: acknowledgeAction
+      actionVerb: UPDATE
+      description: Records that the person's department has switched to its paper procedure during the downtime that is running now. Only the department's coordinator or backup can do this.
+      inputs:
+        department:
+          title: Department
+          type: string
+          required: false
+          description: The department's name. Leave empty if the person coordinates or backs up only one department.
+    - key: log-back-entry
+      name: Log back-entry progress
+      function: logBackEntryAction
+      actionVerb: UPDATE
+      description: Logs how many paper forms a department has typed back in during recovery, as counts only (for example 32 of 40). Only the department's coordinator or backup can do this.
+      inputs:
+        department:
+          title: Department
+          type: string
+          required: false
+          description: The department's name. Leave empty if the person coordinates or backs up only one department.
+        formsEntered:
+          title: Forms entered
+          type: integer
+          required: true
+          description: How many paper forms have been typed back in so far.
+        formsTotal:
+          title: Total forms
+          type: integer
+          required: true
+          description: How many paper forms there are in total.
+    - key: list-outstanding
+      name: List what's outstanding
+      function: listOutstandingAction
+      actionVerb: GET
+      description: Lists what is still left in the current downtime or drill. During the downtime, the departments that haven't acknowledged yet. During recovery, the departments whose back-entry isn't finished. Also says which systems are down.
   # Runs handleIncident when any issue is created or updated (task #25).
   # The code ignores everything that isn't an incident. Jira can take a few minutes to send these.
   trigger:
@@ -86,8 +156,15 @@ modules:
       handler: index.handleFiveMinuteCheck
     - key: resolver
       handler: index.handler
-    - key: listActiveDowntimes
-      handler: index.listActiveDowntimes
+    # Downtime Coach's actions (task #38)
+    - key: getProcedureAction
+      handler: index.getProcedureAction
+    - key: acknowledgeAction
+      handler: index.acknowledgeAction
+    - key: logBackEntryAction
+      handler: index.logBackEntryAction
+    - key: listOutstandingAction
+      handler: index.listOutstandingAction
     # Backend for the setup screens only, so other pages can't call setup actions
     - key: setup-resolver
       handler: index.setupHandler

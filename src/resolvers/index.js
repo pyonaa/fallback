@@ -134,8 +134,8 @@ const countText = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 // How a department acknowledged, in the board's words. Saving acknowledgements is task #28.
 // An advance acknowledgement (task #30) uses the words for where it came from (advanceFrom).
-// shortcut: the agent's acknowledgements show only the name, until the agent decides its wording.
-const ACKNOWLEDGED_HOW = { portal: 'from phone', board: 'recorded on the board' };
+// Downtime Coach (task #38) uses the same words as the portal and the incident panel.
+const ACKNOWLEDGED_HOW = { portal: 'from phone', board: 'recorded on the board', agent: 'through Downtime Coach' };
 
 const acknowledgedEventText = ({ name, acknowledgedBy, acknowledgedHow, advanceFrom }) => {
   if (acknowledgedHow === 'advance' && advanceFrom === 'portal') {
@@ -144,6 +144,7 @@ const acknowledgedEventText = ({ name, acknowledgedBy, acknowledgedHow, advanceF
   if (acknowledgedHow === 'advance') return `${name} acknowledged in advance on the board for ${acknowledgedBy}.`;
   if (acknowledgedHow === 'portal') return `${name} acknowledged from phone (${acknowledgedBy}).`;
   if (acknowledgedHow === 'board') return `${name} acknowledged on the board for ${acknowledgedBy}.`;
+  if (acknowledgedHow === 'agent') return `${name} acknowledged through Downtime Coach (${acknowledgedBy}).`;
   return `${name} acknowledged (${acknowledgedBy}).`;
 };
 
