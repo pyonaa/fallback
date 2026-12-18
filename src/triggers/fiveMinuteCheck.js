@@ -15,6 +15,7 @@ import {
   updateActivationIfStatus,
 } from '../storage';
 import demoHospital from '../demo/demo-hospital.json';
+import { startRecovery } from './incident';
 
 // ----- The incident comment -----
 // Jira comments are built from small blocks called nodes, such as a paragraph or a mention.
@@ -167,10 +168,61 @@ const startDuePlannedDowntimes = async () => {
   }
 };
 
+// Ends every running planned downtime whose scheduled end time has passed, and starts its
+// recovery, the same as a resolved incident or an ended drill. Only planned downtimes that are
+// "active" are touched: never scheduled, saving or cancelling ones, drills or incidents.
+// "Ended at" is when this check sees it, up to 5 minutes after the scheduled end, like the start
+// (decided in task #30).
+const endDuePlannedDowntimes = async () => {
+  const due = (await listActivations()).filter(
+    (activation) =>
+      activation.type === 'planned' &&
+      activation.status === 'active' &&
+      Date.now() >= Date.parse(activation.scheduledEnd)
+  );
+
+  for (const listed of due) {
+    // The list can be a moment out of date, so read it again
+    const activation = await getActivation(listed.id);
+    if (activation?.type !== 'planned' || activation.status !== 'active') continue;
+
+    // Claims it first, like the start: if two checks run at the same moment, only one wins
+    // and only that one starts recovery
+    let claimed = false;
+    try {
+      claimed = await updateActivationIfStatus(activation, 'active', {
+        status: 'recovering',
+        endedAt: new Date().toISOString(),
+      });
+      if (!claimed) continue;
+      await startRecovery(activation);
+      console.log(`${activation.id}: planned downtime ended`);
+    } catch (error) {
+      // Log it and carry on, so one problem doesn't stop the other downtimes
+      console.error(`${activation.id}: couldn't end planned downtime:`, error);
+      // If recovery didn't finish, set it back to active, so the next check tries again.
+      // Back-entry tasks already saved stay, and aren't made twice.
+      if (claimed) {
+        try {
+          await updateActivationIfStatus(activation, 'recovering', { status: 'active' });
+        } catch (undoError) {
+          console.error(`${activation.id}: couldn't set it back to active:`, undoError);
+        }
+      }
+    }
+  }
+};
+
 // Forge allows only one 5-minute trigger per app, so planned downtime (task #30)
-// also has to start from here.
+// also has to start and end from here.
 export const handleFiveMinuteCheck = async () => {
-  // Its own try/catch, so a problem starting planned downtimes never stops the escalation below
+  // Ends come before starts, so a downtime ending at 10:00 doesn't block the next one starting at 10:00.
+  // Each has its own try/catch, so a problem with planned downtimes never stops the escalation below.
+  try {
+    await endDuePlannedDowntimes();
+  } catch (error) {
+    console.error("Couldn't check for planned downtimes to end:", error);
+  }
   try {
     await startDuePlannedDowntimes();
   } catch (error) {
