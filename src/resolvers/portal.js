@@ -33,7 +33,8 @@ const resolver = new Resolver();
 // The viewer's role in a department, or null if they have none.
 // Someone who is both coordinator and backup counts as the coordinator.
 // Portal customers' account IDs start with "qm:"; they are compared like any other ID.
-const roleIn = (department, accountId) => {
+// Downtime Coach (src/resolvers/agent.js) uses this too.
+export const roleIn =(department, accountId) => {
   if (!accountId) return null;
   if (department.coordinator?.accountId === accountId) return { role: 'coordinator', person: department.coordinator };
   if (department.backup?.accountId === accountId) return { role: 'backup', person: department.backup };
