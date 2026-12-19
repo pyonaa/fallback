@@ -27,7 +27,8 @@ import demoHospital from '../demo/demo-hospital.json';
 import { startRecovery } from '../triggers/incident';
 import { isJiraAdmin } from './setup';
 
-const resolver = new Resolver();
+// Exported so src/resolvers/report.js can add the readiness report's actions to it (task #37)
+export const resolver = new Resolver();
 
 resolver.define('getText', (req) => {
   console.log(req);
@@ -48,7 +49,7 @@ export const formatClockTime = (isoTime, timeZone) =>
   });
 
 // "12 Dec" on the hospital's clock
-const formatDayMonth = (isoTime, timeZone) =>
+export const formatDayMonth = (isoTime, timeZone) =>
   new Date(isoTime).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone });
 
 // "12 Dec, 18:40" on the hospital's clock
@@ -130,7 +131,7 @@ export const findProcedures = async (systems, departmentId) => {
 };
 
 // "1 department" or "4 departments"
-const countText = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+export const countText = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 // How a department acknowledged, in the board's words. Saving acknowledgements is task #28.
 // An advance acknowledgement (task #30) uses the words for where it came from (advanceFrom).
@@ -906,8 +907,11 @@ resolver.define('startDrill', async ({ payload }) => {
     return { error: 'No departments are mapped to this system, so there is nobody to reach.' };
   }
 
+  // The drill keeps its own copy of the deadline, so changing the setting later doesn't change its report (task #37)
+  const { ackDeadlineMinutes } = (await getSettings()) ?? demoHospital.settings;
+
   // "saving" keeps it hidden from the board, the portal and the 5-minute check until it is complete
-  const drill = { type: 'drill', systemIds: [systemId], status: 'saving' };
+  const drill = { type: 'drill', systemIds: [systemId], ackDeadlineMinutes, status: 'saving' };
 
   // Claims the next drill number first, like planned downtimes do. If another start took it, it tries the next one.
   const usedNumbers = activations
