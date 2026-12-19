@@ -150,7 +150,10 @@ const deadlineEventText = (overdue, timeZone) => {
       ({ name, backup, escalatedAt }) =>
         `${name}'s backup, ${backup.name}, was asked at ${formatClockTime(escalatedAt, timeZone)}.`
     );
-  const noBackup = overdue.filter((department) => !department.backup).map((department) => department.name);
+  // Leaves out departments deleted from setup (no coordinator), because we can't know if they had a backup
+  const noBackup = overdue
+    .filter((department) => department.coordinator && !department.backup)
+    .map((department) => department.name);
   return [
     `Deadline passed: ${joinNames(overdue.map((department) => department.name))} overdue.`,
     ...asked,
