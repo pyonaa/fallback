@@ -136,7 +136,7 @@ export const countText = (count, word) => `${count} ${word}${count === 1 ? '' : 
 // How a department acknowledged, in the board's words. Saving acknowledgements is task #28.
 // An advance acknowledgement (task #30) uses the words for where it came from (advanceFrom).
 // Downtime Coach (task #38) uses the same words as the portal and the incident panel.
-const ACKNOWLEDGED_HOW = { portal: 'from phone', board: 'recorded on the board', agent: 'through Downtime Coach' };
+export const ACKNOWLEDGED_HOW = { portal: 'from phone', board: 'recorded on the board', agent: 'through Downtime Coach' };
 
 const acknowledgedEventText = ({ name, acknowledgedBy, acknowledgedHow, advanceFrom }) => {
   if (acknowledgedHow === 'advance' && advanceFrom === 'portal') {

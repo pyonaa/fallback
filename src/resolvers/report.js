@@ -14,6 +14,7 @@ import {
 } from '../storage';
 import demoHospital from '../demo/demo-hospital.json';
 import {
+  ACKNOWLEDGED_HOW,
   countText,
   formatClockTime,
   formatDateTime,
@@ -26,9 +27,6 @@ import {
 import { roleIn } from './portal';
 
 const MINUTE = 60 * 1000; // in milliseconds
-
-// The same words as the board's ACKNOWLEDGED_HOW in src/resolvers/index.js. Keep the two the same.
-const ACKNOWLEDGED_HOW = { portal: 'from phone', board: 'recorded on the board', agent: 'through Downtime Coach' };
 
 // Only a drill that has ended has a report
 const hasEnded = (activation) =>
@@ -110,14 +108,15 @@ const findLastDrill = (drill, activations) => {
 // One department's result: how long it took, if it was late, and who acknowledged and how.
 // responseMinutes is null if it never acknowledged.
 const loadDepartment = async (acknowledgement, drill, deadlineAt) => {
-  const { acknowledgedAt, acknowledgedBy, acknowledgedHow, recordedByAccountId } = acknowledgement;
-  const department = await getDepartment(acknowledgement.departmentId);
+  const { departmentId, acknowledgedAt, acknowledgedBy, acknowledgedHow, recordedByAccountId } = acknowledgement;
+  // A department deleted from setup since the drill shows its ID as its name, with no coordinator or backup
+  const department = (await getDepartment(departmentId)) ?? { id: departmentId, name: departmentId };
   const acknowledgedTime = acknowledgedAt ? Date.parse(acknowledgedAt) : null;
   const isLate = acknowledgedTime !== null && acknowledgedTime >= deadlineAt;
   return {
     id: department.id,
     name: department.name,
-    coordinator: department.coordinator,
+    coordinator: department.coordinator ?? null, // null only if it was deleted from setup
     backup: department.backup ?? null,
     escalatedAt: acknowledgement.escalatedAt ?? null,
     acknowledgedAt: acknowledgedAt ?? null,
@@ -137,6 +136,7 @@ const loadDepartment = async (acknowledgement, drill, deadlineAt) => {
 const describeWho = (department, deadlinePassed) => {
   const { acknowledgedAt, acknowledgedBy, how, byBackup, coordinator, backup, escalatedAt } = department;
   if (acknowledgedAt) return `${acknowledgedBy}${byBackup ? ' (backup)' : ''} · ${how}`;
+  if (!coordinator) return 'No longer in setup';
   if (backup && escalatedAt) return `${coordinator.name} · backup ${backup.name} was asked`;
   if (!backup && deadlinePassed) return `${coordinator.name} · no backup to ask`;
   return coordinator.name;
