@@ -46,7 +46,7 @@ import {
   stateBadgeBase,
   whiteCard,
 } from './board-parts';
-import { ReadinessReport } from './report';
+import { PastDrills, ReadinessReport } from './report';
 
 // ----- Styles -----
 // xcss describes how a Box looks. Colours and spacing are Atlassian tokens (named design values).
@@ -1293,7 +1293,7 @@ const StartDrillForm = ({ onClose, onStarted }) => {
 };
 
 // Asks before ending a drill. board is the command board of the running drill.
-// onEnded runs after it ends; it closes the dialog and reloads the board, which then shows practice recovery.
+// onEnded runs after it ends; it closes the dialog and opens the drill's readiness report.
 const EndDrillDialog = ({ board, onClose, onEnded }) => {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
@@ -1336,6 +1336,7 @@ const EndDrillDialog = ({ board, onClose, onEnded }) => {
           <SectionMessage appearance="information">
             <Text>{`${reached.length - notYet.length} of ${total} acknowledged.${stillMissing}`}</Text>
           </SectionMessage>
+          <Text>The readiness report opens as soon as the drill ends.</Text>
           {error && (
             <SectionMessage appearance="error">
               <Text>{error}</Text>
@@ -1620,9 +1621,10 @@ const App = () => {
           <EndDrillDialog
             board={board}
             onClose={() => setIsEndDrillOpen(false)}
-            onEnded={async () => {
+            onEnded={() => {
               setIsEndDrillOpen(false);
-              await load();
+              setViewingReportId(board.activation.id);
+              load(); // runs behind the report, so Back to command board shows practice recovery straight away
             }}
           />
         )}
@@ -1706,6 +1708,7 @@ const App = () => {
         <Box xcss={whiteCard}>
           <Text>No active downtime</Text>
         </Box>
+        <PastDrills onOpen={setViewingReportId} />
         {board.upcoming.length > 0 && (
           <UpcomingCard upcoming={board.upcoming} isAdmin={isAdmin} onView={openPlan} onCancel={setCancelPlan} />
         )}

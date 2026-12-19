@@ -5,7 +5,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Box, Button, Heading, Inline, SectionMessage, Spinner, Stack, Text, xcss } from '@forge/react';
 import { invoke } from '@forge/bridge';
-import { BlueTile, EventList, Page, StateBadge, WhiteTile, bannerStyle, tilePair } from './board-parts';
+import { BlueTile, EventList, Page, StateBadge, WhiteTile, bannerStyle, tilePair, whiteCard } from './board-parts';
 
 // ----- Styles -----
 
@@ -79,8 +79,8 @@ const ReportTiles = ({ report }) => {
         <Box xcss={tilePair}>
           <Inline space="space.150" alignBlock="stretch">
             {/* value is null when nobody acknowledged, so there is no number to explain */}
-            <BlueTile label="Median response" value={median.value ?? 'Nobody acknowledged'}>
-              {median.value && <TileLine>{median.detail}</TileLine>}
+            <BlueTile label="Median response" value={median.value ?? '–'}>
+              <TileLine>{median.value ? median.detail : 'Nobody acknowledged'}</TileLine>
               {median.value && <TileLine>Leaves out departments that never acknowledged.</TileLine>}
               {median.compare && <TileLine>{median.compare}</TileLine>}
             </BlueTile>
@@ -139,6 +139,39 @@ const TimeToAcknowledge = ({ report }) => (
     </Text>
   </Stack>
 );
+
+// ----- Past drills -----
+
+// The command board shows this card while nothing is active. It lists the newest 5 drills that have ended.
+// onOpen(drillId) opens that drill's report. Nothing shows while it loads, or if there are no past drills.
+export const PastDrills = ({ onOpen }) => {
+  const [drills, setDrills] = useState([]);
+
+  // "invoke" calls listPastDrills in src/resolvers/report.js.
+  // If it fails, the card stays hidden and the rest of the board still works.
+  useEffect(() => {
+    invoke('listPastDrills')
+      .then((result) => setDrills(result.drills))
+      .catch((error) => console.error("Couldn't load the past drills:", error));
+  }, []);
+
+  if (drills.length === 0) return null;
+  return (
+    <Box xcss={whiteCard}>
+      <Stack space="space.150">
+        <Heading as="h2" size="small">
+          Past drills
+        </Heading>
+        {drills.map((drill) => (
+          <Inline key={drill.id} spread="space-between" alignBlock="center" space="space.100" shouldWrap>
+            <Text as="span">{`${drill.systemNames} drill · ${drill.whenText}`}</Text>
+            <Button onClick={() => onOpen(drill.id)}>Open report</Button>
+          </Inline>
+        ))}
+      </Stack>
+    </Box>
+  );
+};
 
 // ----- The report -----
 
