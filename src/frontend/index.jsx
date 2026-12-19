@@ -33,60 +33,26 @@ import ForgeReconciler, {
   Text,
   Textfield,
   TimePicker,
-  User,
   xcss,
 } from '@forge/react';
 import { invoke, router } from '@forge/bridge';
+import {
+  BannerFrame,
+  BlueTile,
+  EventList,
+  Page,
+  StateBadge,
+  WhiteTile,
+  stateBadgeBase,
+  whiteCard,
+} from './board-parts';
+import { ReadinessReport } from './report';
 
 // ----- Styles -----
 // xcss describes how a Box looks. Colours and spacing are Atlassian tokens (named design values).
 // "width: 0" with flexGrow and minWidth shares a row out evenly, and anything that can't
 // fit its minimum width wraps onto the next line. That is how the page stacks on a phone.
 
-// Less padding on a phone (below 480 px), so the cards get more room
-const pageStyle = xcss({
-  backgroundColor: 'elevation.surface.sunken',
-  padding: 'space.150',
-  '@media (min-width: 30rem)': { padding: 'space.300' },
-});
-const contentStyle = xcss({ width: '100%', maxWidth: '1280px' });
-const whiteCard = xcss({
-  backgroundColor: 'elevation.surface',
-  padding: 'space.200',
-  borderRadius: 'radius.xlarge', // about 12 px
-});
-
-// DRILL and LIVE badges in the header
-const stateBadgeBase = { paddingInline: 'space.100', paddingBlock: 'space.025', borderRadius: 'radius.small' };
-const drillBadge = xcss({ ...stateBadgeBase, backgroundColor: 'color.background.discovery.bold' });
-const liveBadge = xcss({ ...stateBadgeBase, backgroundColor: 'color.background.neutral.bold' });
-
-// Navy banner and its number tiles.
-// Below 480 px (a phone) the banner and tiles have less padding and no minimum widths, so nothing
-// sticks out of the banner. The "@media (min-width: 30rem)" parts apply from 480 px up, like the portal.
-const bannerStyle = xcss({
-  backgroundColor: 'color.background.brand.boldest',
-  padding: 'space.200',
-  borderRadius: 'radius.xlarge', // about 12 px
-  '@media (min-width: 30rem)': { padding: 'space.300' },
-});
-const tileSize = {
-  flexGrow: 1,
-  width: '0', // with flexGrow, the two tiles of a pair share its row evenly
-  minWidth: '0',
-  padding: 'space.100',
-  borderRadius: 'radius.xlarge',
-  '@media (min-width: 30rem)': { minWidth: '120px', padding: 'space.200' }, // 4 in a row on a computer
-};
-// Two tiles side by side. Both pairs fit in one row on a computer (4 tiles);
-// on a narrow screen each pair gets its own row (2 + 2, never 3 + 1). On a phone each pair takes the full width.
-const tilePair = xcss({
-  flexGrow: 1,
-  width: '100%',
-  '@media (min-width: 30rem)': { width: '0', minWidth: '252px' }, // two 120 px tiles plus the space between
-});
-const overdueTile = xcss({ ...tileSize, backgroundColor: 'elevation.surface' });
-const blueTile = xcss({ ...tileSize, backgroundColor: 'color.background.brand.bold.hovered' });
 const segmentSize = { flexGrow: 1, width: '0', height: '6px', borderRadius: 'radius.full' };
 const filledSegment = xcss({ ...segmentSize, backgroundColor: 'elevation.surface' });
 const emptySegment = xcss({ ...segmentSize, backgroundColor: 'color.background.accent.blue.subtle' });
@@ -185,17 +151,6 @@ const contactTile = xcss({
   borderRadius: 'radius.xlarge',
 });
 
-// Activity log: the pale blue line that joins the dots. Each row draws its own pieces of it.
-const lineColor = 'color.background.accent.blue.subtler';
-const lineAboveDot = xcss({ width: '2px', height: '4px', backgroundColor: lineColor });
-const spaceAboveDot = xcss({ width: '2px', height: '4px' }); // top row: nothing above it
-const lineBelowDot = xcss({ width: '2px', flexGrow: 1, backgroundColor: lineColor }); // stretches to the row's bottom
-const dotSize = { width: '10px', height: '10px', borderRadius: 'radius.full' };
-const dot = xcss({ ...dotSize, backgroundColor: 'color.background.brand.bold' });
-const overdueDot = xcss({ ...dotSize, backgroundColor: 'color.background.danger.bold' });
-// The space under each row's text also keeps the line going down to the next dot
-const rowText = xcss({ flexGrow: 1, paddingBlockEnd: 'space.200' });
-
 // ----- Small pieces -----
 
 // "1 minute" or "10 minutes"
@@ -242,26 +197,7 @@ const StatusLozenge = ({ department, overdueText }) => {
   return <Lozenge>Waiting</Lozenge>;
 };
 
-// Sunken page background, with the content at most 1280 px wide and centred
-const Page = ({ children }) => (
-  <Box xcss={pageStyle}>
-    <Stack alignInline="center">
-      <Box xcss={contentStyle}>
-        <Stack space="space.300">{children}</Stack>
-      </Box>
-    </Stack>
-  </Box>
-);
-
 // ----- Header -----
-
-const StateBadge = ({ isDrill }) => (
-  <Box xcss={isDrill ? drillBadge : liveBadge}>
-    <Text size="small" weight="bold" color="color.text.inverse">
-      {isDrill ? 'DRILL' : 'LIVE'}
-    </Text>
-  </Box>
-);
 
 // Teal PLANNED badge, on the planned board and the Upcoming card
 const PlannedBadge = () => (
@@ -283,6 +219,7 @@ const Header = ({
   onCancelPlan,
   onStartDrill,
   onEndDrill,
+  onOpenReport,
 }) => (
   <Inline spread="space-between" alignBlock="center" space="space.150" shouldWrap>
     <Inline space="space.150" alignBlock="center">
@@ -316,6 +253,10 @@ const Header = ({
       {activation?.type === 'drill' && activation.status === 'active' && isAdmin && (
         <Button onClick={onEndDrill}>End drill</Button>
       )}
+      {/* Everyone who can open the board may see the report, not only admins */}
+      {activation?.type === 'drill' && activation.status === 'recovering' && (
+        <Button onClick={onOpenReport}>Open readiness report</Button>
+      )}
       {activation?.incidentKey && (
         <Button onClick={() => router.navigate(`/browse/${activation.incidentKey}`)}>
           {`Open incident ${activation.incidentKey}`}
@@ -326,70 +267,6 @@ const Header = ({
 );
 
 // ----- Banner -----
-
-// Navy banner: a title, a line under it, and four tiles in two pairs
-const BannerFrame = ({ title, subtitle, tiles }) => (
-  <Box xcss={bannerStyle}>
-    <Stack space="space.200">
-      <Stack space="space.050">
-        <Heading as="h2" size="medium" color="color.text.inverse">
-          {title}
-        </Heading>
-        <Text color="color.text.inverse">{subtitle}</Text>
-      </Stack>
-      {/* "stretch" makes the tiles the same height */}
-      <Inline space="space.150" alignBlock="stretch" shouldWrap>
-        <Box xcss={tilePair}>
-          <Inline space="space.150" alignBlock="stretch">
-            {tiles[0]}
-            {tiles[1]}
-          </Inline>
-        </Box>
-        <Box xcss={tilePair}>
-          <Inline space="space.150" alignBlock="stretch">
-            {tiles[2]}
-            {tiles[3]}
-          </Inline>
-        </Box>
-      </Inline>
-    </Stack>
-  </Box>
-);
-
-// The white tile: a coloured label, a number, and an optional line under it in the same colour
-const WhiteTile = ({ label, color, count, detail }) => (
-  <Box xcss={overdueTile}>
-    <Stack space="space.050">
-      <Text size="small" weight="bold" color={color}>
-        {label}
-      </Text>
-      {/* The only number in Heading's largest size, so it stands out most */}
-      <Heading as="span" size="xxlarge">
-        {String(count)}
-      </Heading>
-      {detail && (
-        <Text size="small" color={color}>
-          {detail}
-        </Text>
-      )}
-    </Stack>
-  </Box>
-);
-
-// A blue tile: a label, a value, and anything under it (a line of text or segments)
-const BlueTile = ({ label, value, space = 'space.050', children }) => (
-  <Box xcss={blueTile}>
-    <Stack space={space}>
-      <Text size="small" weight="bold" color="color.text.inverse">
-        {label}
-      </Text>
-      <Heading as="span" size="large" color="color.text.inverse">
-        {value}
-      </Heading>
-      {children}
-    </Stack>
-  </Box>
-);
 
 const TileNote = ({ children }) => (
   <Text size="small" color="color.text.inverse">
@@ -733,34 +610,7 @@ const ActivityLog = ({ events }) => (
       </Heading>
       <Badge>{`${events.length} ${events.length === 1 ? 'event' : 'events'}`}</Badge>
     </Inline>
-    <Stack>
-      {events.map((event, index) => (
-        // "stretch" makes the dot column as tall as the row, so the line below the dot can fill it
-        <Inline key={`${event.at}-${index}`} space="space.150" alignBlock="stretch">
-          <Stack alignInline="center">
-            <Box xcss={index === 0 ? spaceAboveDot : lineAboveDot} />
-            <Box xcss={event.overdue ? overdueDot : dot} />
-            {index < events.length - 1 && <Box xcss={lineBelowDot} />}
-          </Stack>
-          <Box xcss={rowText}>
-            {/* "span" avoids the extra space Jira puts above a second paragraph */}
-            <Stack space="space.050">
-              <Text as="span" weight="bold">
-                {event.time}
-              </Text>
-              <Text as="span">{event.text}</Text>
-              {/* A planned downtime's "Scheduled" event names the admin. User shows their Jira name and picture. */}
-              {event.scheduledByAccountId && (
-                <Inline space="space.050" alignBlock="center">
-                  <Text as="span">by</Text>
-                  <User accountId={event.scheduledByAccountId} />
-                </Inline>
-              )}
-            </Stack>
-          </Box>
-        </Inline>
-      ))}
-    </Stack>
+    <EventList events={events} />
   </Stack>
 );
 
@@ -1574,6 +1424,7 @@ const App = () => {
   const [isScheduleOpen, setIsScheduleOpen] = useState(false); // the Schedule downtime form
   const [cancelPlan, setCancelPlan] = useState(null); // the planned downtime whose Cancel dialog is open
   const [viewingPlanId, setViewingPlanId] = useState(null); // the planned downtime opened with View, or null
+  const [viewingReportId, setViewingReportId] = useState(null); // the drill whose readiness report is open, or null
   const [isStartDrillOpen, setIsStartDrillOpen] = useState(false); // the Start drill pop-up
   const [isEndDrillOpen, setIsEndDrillOpen] = useState(false); // the End drill dialog
   // Counts the loads, so an older answer that arrives after a newer one is ignored.
@@ -1608,13 +1459,15 @@ const App = () => {
       });
   }, [viewingPlanId]);
 
-  // Runs again when a planned downtime is opened or closed, so its board loads straight away
+  // Runs again when a planned downtime is opened or closed, so its board loads straight away.
+  // Pauses while a readiness report is open, and loads the board again on return.
   useEffect(() => {
+    if (viewingReportId) return undefined;
     load();
     // Keeps refreshing after a failed load too, so the board comes back by itself
     const timer = setInterval(load, 30 * 1000); // every 30 seconds
     return () => clearInterval(timer); // stop refreshing when the page closes
-  }, [load]);
+  }, [load, viewingReportId]);
 
   // Opens a planned downtime's board, starting with no department selected and no old message
   const openPlan = (planId) => {
@@ -1687,6 +1540,10 @@ const App = () => {
       setEditing({ ...editing, isSaving: false, error: "Couldn't save. Check your connection and try again." });
     }
   };
+
+  if (viewingReportId) {
+    return <ReadinessReport activationId={viewingReportId} onBack={() => setViewingReportId(null)} />;
+  }
 
   // The full error is only for the very first load. Later failures keep the last good board.
   if (failed && !board) {
@@ -1861,7 +1718,12 @@ const App = () => {
     return (
       <Page>
         {refreshWarning}
-        <Header activation={board.activation} isAdmin={isAdmin} onSchedule={() => setIsScheduleOpen(true)} />
+        <Header
+          activation={board.activation}
+          isAdmin={isAdmin}
+          onSchedule={() => setIsScheduleOpen(true)}
+          onOpenReport={() => setViewingReportId(board.activation.id)}
+        />
         <Recovery board={board} onUpdate={openUpdate} />
         {board.upcoming.length > 0 && (
           <UpcomingCard upcoming={board.upcoming} isAdmin={isAdmin} onView={openPlan} onCancel={setCancelPlan} />

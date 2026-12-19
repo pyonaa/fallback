@@ -1,0 +1,234 @@
+// The readiness report (task #37): how one drill went, compared with the last drill of the same system.
+// The data comes from getReadinessReport in src/resolvers/report.js, ready to show.
+// It loads once when it opens, with no automatic refresh.
+
+import React, { useCallback, useEffect, useState } from 'react';
+import { Box, Button, Heading, Inline, SectionMessage, Spinner, Stack, Text, xcss } from '@forge/react';
+import { invoke } from '@forge/bridge';
+import { BlueTile, EventList, Page, StateBadge, WhiteTile, bannerStyle, tilePair } from './board-parts';
+
+// ----- Styles -----
+
+// The two white cards share a row evenly. On a phone (below 480 px) each takes the full width.
+const reportCard = xcss({
+  backgroundColor: 'elevation.surface',
+  borderRadius: 'radius.xlarge', // about 12 px
+  flexGrow: 1,
+  width: '100%',
+  padding: 'space.200',
+  '@media (min-width: 30rem)': { width: '0', minWidth: '300px', padding: 'space.300' },
+});
+
+// A bar's colour says if the department was on time. Its width is added for each department (see DepartmentRow).
+const barBase = { height: '8px', borderRadius: 'radius.full' };
+const onTimeBar = { ...barBase, backgroundColor: 'color.background.success.bold' };
+const lateBar = { ...barBase, backgroundColor: 'color.background.danger.bold' };
+
+// ----- Header -----
+
+// summary is missing until the report has loaded. Without onBack there is no button.
+const ReportHeader = ({ summary, onBack }) => (
+  <Inline spread="space-between" alignBlock="start" space="space.150" shouldWrap>
+    <Stack space="space.050">
+      <Inline space="space.150" alignBlock="center">
+        <Heading as="h1">Readiness report</Heading>
+        <StateBadge isDrill />
+      </Inline>
+      {summary && <Text color="color.text.subtle">{summary}</Text>}
+    </Stack>
+    {onBack && (
+      <Button appearance="subtle" onClick={onBack}>
+        Back to command board
+      </Button>
+    )}
+  </Inline>
+);
+
+// ----- Number tiles -----
+
+// A small line in a blue tile. "span" avoids the extra space Jira puts above a second paragraph.
+const TileLine = ({ children }) => (
+  <Text as="span" size="small" color="color.text.inverse">
+    {children}
+  </Text>
+);
+
+// The navy banner's four tiles, in two pairs like the command board's, so a phone shows them two by two.
+// "compare" is null when there is no last drill, or it doesn't have that number.
+const ReportTiles = ({ report }) => {
+  const { overdue, coverage, median, recovery } = report;
+  return (
+    <Box xcss={bannerStyle}>
+      {/* "stretch" makes the tiles the same height */}
+      <Inline space="space.150" alignBlock="stretch" shouldWrap>
+        <Box xcss={tilePair}>
+          <Inline space="space.150" alignBlock="stretch">
+            <WhiteTile
+              label="Overdue departments"
+              color="color.text.danger"
+              count={overdue.count}
+              detail={overdue.names}
+              note={overdue.compare}
+            />
+            <BlueTile label="Coverage" value={coverage.value}>
+              <TileLine>{coverage.detail}</TileLine>
+              {coverage.compare && <TileLine>{coverage.compare}</TileLine>}
+            </BlueTile>
+          </Inline>
+        </Box>
+        <Box xcss={tilePair}>
+          <Inline space="space.150" alignBlock="stretch">
+            {/* value is null when nobody acknowledged, so there is no number to explain */}
+            <BlueTile label="Median response" value={median.value ?? 'Nobody acknowledged'}>
+              {median.value && <TileLine>{median.detail}</TileLine>}
+              {median.value && <TileLine>Leaves out departments that never acknowledged.</TileLine>}
+              {median.compare && <TileLine>{median.compare}</TileLine>}
+            </BlueTile>
+            <BlueTile label="Recovery time" value={recovery.value}>
+              <TileLine>{recovery.detail}</TileLine>
+              {recovery.compare && <TileLine>{recovery.compare}</TileLine>}
+            </BlueTile>
+          </Inline>
+        </Box>
+      </Inline>
+    </Box>
+  );
+};
+
+// ----- Time to acknowledge -----
+
+// One department: its name and time, a bar, and who acknowledged and how.
+// responseMinutes is null if it never acknowledged: red text and no bar.
+const DepartmentRow = ({ department, scaleMinutes }) => {
+  const { name, responseMinutes, timeText, isLate, who } = department;
+  const neverAcknowledged = responseMinutes === null;
+  const width = `${(responseMinutes / scaleMinutes) * 100}%`;
+  return (
+    <Stack space="space.050">
+      <Inline spread="space-between" alignBlock="center" space="space.100" shouldWrap>
+        <Text as="span" weight="bold">
+          {name}
+        </Text>
+        <Text as="span" color={neverAcknowledged ? 'color.text.danger' : 'color.text'}>
+          {timeText}
+        </Text>
+      </Inline>
+      {!neverAcknowledged && <Box xcss={xcss({ ...(isLate ? lateBar : onTimeBar), width })} />}
+      <Text as="span" size="small" color="color.text.subtle">
+        {who}
+      </Text>
+    </Stack>
+  );
+};
+
+const TimeToAcknowledge = ({ report }) => (
+  <Stack space="space.200">
+    <Stack space="space.050">
+      <Heading as="h2" size="small">
+        Time to acknowledge
+      </Heading>
+      <Text as="span" color="color.text.subtle">
+        {report.deadlineText}
+      </Text>
+    </Stack>
+    {report.departments.map((department) => (
+      <DepartmentRow key={department.id} department={department} scaleMinutes={report.scaleMinutes} />
+    ))}
+    <Text as="span" size="small" color="color.text.subtle">
+      {`Bars run from 0 to ${report.scaleMinutes} minutes. Green means on time; red means late.`}
+    </Text>
+  </Stack>
+);
+
+// ----- The report -----
+
+// activationId is the drill's ID. onBack returns to the command board.
+export const ReadinessReport = ({ activationId, onBack }) => {
+  const [result, setResult] = useState(null); // { report } or { error } once loaded
+  const [failed, setFailed] = useState(false); // true when it couldn't be loaded
+
+  // "invoke" calls getReadinessReport in src/resolvers/report.js
+  const load = useCallback(() => {
+    setFailed(false); // shows the spinner while it loads
+    return invoke('getReadinessReport', { activationId })
+      .then(setResult)
+      .catch((error) => {
+        console.error("Couldn't load the readiness report:", error);
+        setFailed(true);
+      });
+  }, [activationId]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  if (failed) {
+    return (
+      <Page>
+        <ReportHeader onBack={onBack} />
+        <SectionMessage appearance="error">
+          <Stack space="space.150" alignInline="start">
+            <Text>Couldn't load the readiness report. Check your connection and try again.</Text>
+            <Button onClick={load}>Try again</Button>
+          </Stack>
+        </SectionMessage>
+      </Page>
+    );
+  }
+
+  if (!result) {
+    return (
+      <Page>
+        <ReportHeader onBack={onBack} />
+        <Spinner size="large" label="Loading the readiness report" />
+      </Page>
+    );
+  }
+
+  // There is no report for this drill. The button is in the message, so the header doesn't repeat it.
+  if (result.error) {
+    return (
+      <Page>
+        <ReportHeader />
+        <SectionMessage appearance="error">
+          <Stack space="space.150" alignInline="start">
+            <Text>{result.error}</Text>
+            <Button onClick={onBack}>Back to command board</Button>
+          </Stack>
+        </SectionMessage>
+      </Page>
+    );
+  }
+
+  const { report } = result;
+  return (
+    <Page>
+      <ReportHeader summary={report.summary} onBack={onBack} />
+      <Stack space="space.150">
+        <Inline space="space.100" rowSpace="space.050" alignBlock="baseline" shouldWrap>
+          <Heading as="h2" size="small">
+            How the drill went
+          </Heading>
+          <Text as="span" color="color.text.subtle">
+            {report.compareText}
+          </Text>
+        </Inline>
+        <ReportTiles report={report} />
+      </Stack>
+      {/* "stretch" keeps both cards the same height. On a phone Time to acknowledge comes first. */}
+      <Inline space="space.200" alignBlock="stretch" shouldWrap>
+        <Box xcss={reportCard}>
+          <TimeToAcknowledge report={report} />
+        </Box>
+        <Box xcss={reportCard}>
+          <Stack space="space.200">
+            <Heading as="h2" size="small">
+              Timeline
+            </Heading>
+            <EventList events={report.events} />
+          </Stack>
+        </Box>
+      </Inline>
+    </Page>
+  );
+};
