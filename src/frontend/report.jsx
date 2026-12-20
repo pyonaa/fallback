@@ -3,7 +3,7 @@
 // It loads once when it opens, with no automatic refresh.
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Box, Button, Heading, Inline, SectionMessage, Spinner, Stack, Text, xcss } from '@forge/react';
+import { Box, Button, Heading, Inline, Lozenge, SectionMessage, Spinner, Stack, Text, xcss } from '@forge/react';
 import { invoke } from '@forge/bridge';
 import { BlueTile, EventList, Page, StateBadge, WhiteTile, bannerStyle, tilePair, whiteCard } from './board-parts';
 
@@ -23,6 +23,20 @@ const reportCard = xcss({
 const barBase = { height: '8px', borderRadius: 'radius.full' };
 const onTimeBar = { ...barBase, backgroundColor: 'color.background.success.bold' };
 const lateBar = { ...barBase, backgroundColor: 'color.background.danger.bold' };
+
+// One finding: a white box with a thin grey edge. On a phone (below 480 px) it takes the full width.
+// On a wider screen each box is at least 40% wide, so two fit in a row but never three.
+const findingBox = xcss({
+  backgroundColor: 'elevation.surface',
+  borderStyle: 'solid',
+  borderWidth: 'border.width',
+  borderColor: 'color.border',
+  borderRadius: 'radius.large',
+  padding: 'space.200',
+  flexGrow: 1,
+  width: '100%',
+  '@media (min-width: 30rem)': { width: '0', minWidth: '40%' },
+});
 
 // ----- Header -----
 
@@ -94,6 +108,61 @@ const ReportTiles = ({ report }) => {
     </Box>
   );
 };
+
+// ----- Findings -----
+
+// The coloured tag for each type of finding. Written in capitals, because Lozenge doesn't change the case by itself.
+const FINDING_TAGS = {
+  late: { label: 'LATE', appearance: 'removed' },
+  'never-acknowledged': { label: 'NEVER ACKNOWLEDGED', appearance: 'removed' },
+  'no-backup': { label: 'NO BACKUP', appearance: 'inprogress' },
+  'outdated-procedure': { label: 'OUTDATED PROCEDURE', appearance: 'inprogress' },
+};
+
+const FindingBox = ({ finding }) => {
+  const tag = FINDING_TAGS[finding.type];
+  return (
+    <Box xcss={findingBox}>
+      {/* "start" keeps the tag as wide as its text */}
+      <Stack space="space.100" alignInline="start">
+        <Lozenge appearance={tag.appearance}>{tag.label}</Lozenge>
+        <Text as="span" weight="bold">
+          {finding.departmentName}
+        </Text>
+        <Text as="span">{finding.text}</Text>
+      </Stack>
+    </Box>
+  );
+};
+
+// What went wrong in the drill: a blue card with a white panel of boxes. Without findings there is no panel.
+const Findings = ({ findings }) => (
+  <Box xcss={bannerStyle}>
+    <Stack space="space.200">
+      <Stack space="space.050">
+        <Heading as="h2" size="small" color="color.text.inverse">
+          {findings.title}
+        </Heading>
+        <Text as="span" color="color.text.inverse">
+          {findings.detail}
+        </Text>
+      </Stack>
+      {findings.items.length > 0 && (
+        <Box xcss={whiteCard}>
+          {/* This Stack leaves room for a button under the boxes (task #54) */}
+          <Stack space="space.200">
+            {/* "stretch" makes the boxes in a row the same height */}
+            <Inline space="space.150" alignBlock="stretch" shouldWrap>
+              {findings.items.map((finding) => (
+                <FindingBox key={finding.n} finding={finding} />
+              ))}
+            </Inline>
+          </Stack>
+        </Box>
+      )}
+    </Stack>
+  </Box>
+);
 
 // ----- Time to acknowledge -----
 
@@ -248,6 +317,7 @@ export const ReadinessReport = ({ activationId, onBack }) => {
         </Inline>
         <ReportTiles report={report} />
       </Stack>
+      <Findings findings={report.findings} />
       {/* "stretch" keeps both cards the same height. On a phone Time to acknowledge comes first. */}
       <Inline space="space.200" alignBlock="stretch" shouldWrap>
         <Box xcss={reportCard}>
