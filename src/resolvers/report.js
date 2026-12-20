@@ -1,21 +1,25 @@
 // Backend for the readiness report (task #37): how one drill went, compared with the last drill
 // of the same system or systems. Also the list of past drills.
-// The rules are in docs/ARCHITECTURE.md, section 3, "Readiness report".
+// Also works out and saves the drill's findings: what went wrong (Close the Gaps, task #53).
+// The rules are in docs/ARCHITECTURE.md, section 3, "Readiness report" and "Review (Close the Gaps)".
 // These actions are added to the command board's resolver, so manifest.yml needs no change.
 
 import {
   getAcknowledgement,
   getActivation,
   getDepartment,
+  getFinding,
   getRecoveryTask,
   getSettings,
   listAcknowledgements,
   listActivations,
+  saveFinding,
 } from '../storage';
 import demoHospital from '../demo/demo-hospital.json';
 import {
   ACKNOWLEDGED_HOW,
   countText,
+  findProcedures,
   formatClockTime,
   formatDateTime,
   formatDayMonth,
@@ -194,8 +198,124 @@ const buildTimeline = ({ drill, systemNames, departments, overdue, deadlineAt, d
     .map((event) => ({ ...event, time: formatClockTime(event.at, timeZone) }));
 };
 
+// True if a procedure was already due for review on the day the drill started.
+// approvedOn and drillDay are days like "2026-12-20", read as UTC so the server's own clock can't shift them.
+const isOutdated = (approvedOn, reviewMonths, drillDay) => {
+  const reviewDue = new Date(approvedOn);
+  const dayOfMonth = reviewDue.getUTCDate();
+  reviewDue.setUTCMonth(reviewDue.getUTCMonth() + reviewMonths);
+  // 31 Jan + 1 month lands in March, because there is no 31 Feb. Day 0 goes back to the last day of February.
+  if (reviewDue.getUTCDate() !== dayOfMonth) reviewDue.setUTCDate(0);
+  return reviewDue <= new Date(drillDay);
+};
+
+// Works out what went wrong in a drill, ready to save. The order is always the same: by type, then by
+// department name. So if two people open the report at the same moment, both number the findings the same way.
+const buildFindings = async ({ drill, systems, departments, deadlinePassed, reviewMonths, timeZone }) => {
+  const sorted = [...departments].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  // Departments deleted from setup have no coordinator. We can't check their setup, so they are left out.
+  const inSetup = sorted.filter((department) => department.coordinator);
+
+  const late = sorted
+    .filter((department) => department.minutesLate > 0)
+    .map((department) => ({
+      type: 'late',
+      department,
+      text: `Acknowledged ${formatMinutes(department.minutesLate)} late${department.byBackup ? ', by the backup coordinator' : ''}.`,
+    }));
+
+  const never = sorted
+    .filter((department) => !department.acknowledgedAt)
+    .map((department) => ({
+      type: 'never-acknowledged',
+      department,
+      text: "Didn't acknowledge before the drill ended.",
+    }));
+
+  const noBackup = inSetup
+    .filter((department) => !department.backup)
+    .map((department) => {
+      // If the drill ended before the deadline, a department that never acknowledged wasn't overdue yet
+      const wentOverdue = department.minutesLate > 0 || (!department.acknowledgedAt && deadlinePassed);
+      return {
+        type: 'no-backup',
+        department,
+        text: wentOverdue
+          ? `No backup coordinator, so nobody could be asked when ${department.name} went overdue.`
+          : 'No backup coordinator in setup.',
+      };
+    });
+
+  // The day the drill started on the hospital's clock. "en-CA" writes it as "2026-12-20".
+  const drillDay = new Date(drill.startedAt).toLocaleDateString('en-CA', { timeZone });
+  const sortedSystems = [...systems].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  const outdated = (
+    await Promise.all(
+      inSetup.map(async (department) =>
+        // findProcedures gives only procedures that are mapped to one of the drill's systems
+        (await findProcedures(sortedSystems, department.id))
+          .filter((procedure) => isOutdated(procedure.approvedOn, reviewMonths, drillDay))
+          .map(({ systemId, systemName, version, approvedOn }) => {
+            const approvedDate = new Date(approvedOn).toLocaleDateString('en-GB', {
+              day: 'numeric',
+              month: 'short',
+              year: 'numeric',
+              timeZone: 'UTC',
+            });
+            return {
+              type: 'outdated-procedure',
+              department,
+              systemId,
+              text:
+                `${systems.length > 1 ? `${systemName} procedure` : 'Procedure'} ${version} was approved on ${approvedDate}. ` +
+                `Procedures are reviewed every ${countText(reviewMonths, 'month')}.`,
+            };
+          })
+      )
+    )
+  ).flat();
+
+  const createdAt = new Date().toISOString();
+  return [...late, ...never, ...noBackup, ...outdated].map(({ type, department, systemId, text }, index) => ({
+    activationId: drill.id,
+    n: index + 1,
+    type,
+    departmentId: department.id,
+    departmentName: department.name,
+    systemId: systemId ?? null, // only an outdated procedure belongs to a system
+    text,
+    jiraTaskKey: null, // filled in once a Jira task is created (task #54)
+    createdAt,
+  }));
+};
+
+// A drill's findings. The first time, they are worked out and saved. After that, the saved ones are read.
+// They are read one by one, because a list can be a moment out of date.
+// details: what buildFindings needs. A drill without findings saves nothing and is worked out again next time.
+const loadFindings = async (details) => {
+  const { drill } = details;
+  const saved = [];
+  let finding = await getFinding(drill.id, 1);
+  while (finding) {
+    saved.push(finding);
+    finding = await getFinding(drill.id, saved.length + 1);
+  }
+  if (saved.length > 0) return saved;
+
+  const findings = await buildFindings(details);
+  if (findings.length > 0) {
+    // Finding 1 is saved last, because it tells the next visit that all of them are saved.
+    // If a save fails before that, opening the report again saves them all again.
+    const [first, ...others] = findings;
+    await Promise.all(others.map(saveFinding));
+    await saveFinding(first);
+  }
+  return findings;
+};
+
 // Everything the report screen shows, ready to display. payload: { activationId }
 // Anyone who can open the command board may see it. No account IDs are sent.
+// The first time it runs for a drill, it also saves the drill's findings (see loadFindings).
 // Returns { report }, or { error } when there is no report for that ID.
 resolver.define('getReadinessReport', async ({ payload }) => {
   const activationId = payload?.activationId;
@@ -204,7 +324,7 @@ resolver.define('getReadinessReport', async ({ payload }) => {
   if (!hasEnded(drill)) return { error: "This drill hasn't ended yet, so it has no report." };
 
   // Same defaults as the Settings tab when nothing is saved yet
-  const { ackDeadlineMinutes, timeZone } = (await getSettings()) ?? demoHospital.settings;
+  const { ackDeadlineMinutes, procedureReviewMonths, timeZone } = (await getSettings()) ?? demoHospital.settings;
   const lastDrill = findLastDrill(drill, await listActivations());
   const [systems, results, last] = await Promise.all([
     loadSystems(drill),
@@ -224,6 +344,14 @@ resolver.define('getReadinessReport', async ({ payload }) => {
     return a.name.localeCompare(b.name);
   });
   const overdue = departments.filter((department) => !department.acknowledgedAt || department.minutesLate > 0);
+  const findings = await loadFindings({
+    drill,
+    systems,
+    departments,
+    deadlinePassed,
+    reviewMonths: procedureReviewMonths,
+    timeZone,
+  });
 
   // The bars' scale fits the slowest department and the deadline, rounded up to the next 5 minutes
   const slowest = Math.max(deadlineMinutes, ...departments.map((department) => department.responseMinutes ?? 0));
@@ -290,6 +418,17 @@ resolver.define('getReadinessReport', async ({ payload }) => {
         };
       }),
       events: buildTimeline({ drill, systemNames, departments, overdue, deadlineAt, deadlinePassed, timeZone }),
+      findings: {
+        title:
+          findings.length > 0
+            ? `${countText(findings.length, 'finding')} to fix before the next drill`
+            : 'No findings to fix',
+        detail:
+          findings.length > 0
+            ? 'Fallback compared the drill with your setup rules.'
+            : 'Every department acknowledged on time and every setup rule was met.',
+        items: findings.map(({ n, type, departmentName, text }) => ({ n, type, departmentName, text })),
+      },
     },
   };
 });
