@@ -40,7 +40,8 @@ export const SystemsScreen = () => {
       if (result.error) setError(result.error);
       else setSystems(result.systems);
     } catch (err) {
-      setError(err.message);
+      console.error("Couldn't load the systems:", err);
+      setError("Couldn't load the systems. Reload the page to try again.");
     }
   };
 
@@ -60,7 +61,8 @@ export const SystemsScreen = () => {
         await loadSystems();
       }
     } catch (err) {
-      setError(err.message);
+      console.error("Couldn't save the system:", err);
+      setError("Couldn't save. Check your connection and try again.");
     }
     setSaving(false);
   };
@@ -97,7 +99,10 @@ export const SystemsScreen = () => {
         head={head}
         rows={rows}
         isLoading={systems === null && !error}
-        emptyView={<Text>No systems yet.</Text>}
+        // Still null here means the list couldn't be loaded, so it may not really be empty
+        emptyView={
+          <Text>{systems === null ? "Couldn't load the systems. Reload the page to try again." : 'No systems yet.'}</Text>
+        }
       />
 
       <Stack space="space.100">

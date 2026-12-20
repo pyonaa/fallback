@@ -57,7 +57,8 @@ export const MappingScreen = () => {
       setSystems(systemResult.systems);
       setMappings(mappingResult.mappings);
     } catch (err) {
-      setError(err.message);
+      console.error("Couldn't load the mappings:", err);
+      setError("Couldn't load the mappings. Reload the page to try again.");
     }
   };
 
@@ -87,7 +88,8 @@ export const MappingScreen = () => {
         await loadAll();
       }
     } catch (err) {
-      setError(err.message);
+      console.error("Couldn't save the mapping:", err);
+      setError("Couldn't save. Check your connection and try again.");
     }
     setSaving(false);
   };
@@ -107,7 +109,10 @@ export const MappingScreen = () => {
         head={head}
         rows={rows}
         isLoading={mappings === null && !error}
-        emptyView={<Text>No mappings yet.</Text>}
+        // Still null here means the list couldn't be loaded, so it may not really be empty
+        emptyView={
+          <Text>{mappings === null ? "Couldn't load the mappings. Reload the page to try again." : 'No mappings yet.'}</Text>
+        }
       />
 
       <Stack space="space.100">

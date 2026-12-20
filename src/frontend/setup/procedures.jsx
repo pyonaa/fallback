@@ -75,7 +75,8 @@ export const ProceduresScreen = () => {
       setSystems(systemResult.systems);
       setProcedures(procedureResult.procedures);
     } catch (err) {
-      setError(err.message);
+      console.error("Couldn't load the procedures:", err);
+      setError("Couldn't load the procedures. Reload the page to try again.");
     }
   };
 
@@ -107,7 +108,8 @@ export const ProceduresScreen = () => {
         await loadAll();
       }
     } catch (err) {
-      setError(err.message);
+      console.error("Couldn't save the procedure:", err);
+      setError("Couldn't save. Check your connection and try again.");
     }
     setSaving(false);
   };
@@ -147,7 +149,10 @@ export const ProceduresScreen = () => {
         head={head}
         rows={rows}
         isLoading={procedures === null && !error}
-        emptyView={<Text>No procedures yet.</Text>}
+        // Still null here means the list couldn't be loaded, so it may not really be empty
+        emptyView={
+          <Text>{procedures === null ? "Couldn't load the procedures. Reload the page to try again." : 'No procedures yet.'}</Text>
+        }
       />
 
       <Stack space="space.100">

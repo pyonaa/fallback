@@ -156,7 +156,8 @@ resolver.define('getPortalBanner', async ({ context }) => {
         })
     );
     return {
-      activation: { id: activation.id, status: activation.status },
+      // type lets the portal show the DRILL badge after a drill
+      activation: { id: activation.id, type: activation.type, status: activation.status },
       recoveryTasks: recoveryTasks.filter(Boolean),
     };
   }

@@ -90,7 +90,7 @@ const formatWhen = (isoTime, timeZone) => {
 };
 
 // How a department acknowledged, in the panel's words
-const ACKNOWLEDGED_HOW = { board: 'on the board', portal: 'from phone', agent: 'through Downtime Coach' };
+const ACKNOWLEDGED_HOW = { board: 'on the board', portal: 'from the portal', agent: 'through Downtime Coach' };
 
 // Table order: the departments that need attention first
 const STATUS_ORDER = ['overdue', 'waiting', 'acknowledged', 'stood down'];
@@ -314,7 +314,7 @@ const rememberService = async (system, serviceIds) => {
 // systemId is only sent when a person chose the system ('unmatched'); for "Activate now" ('matched')
 // the systems come from the incident's affected services, like the trigger.
 // Returns { ok: true, systemNames, systemCount, departmentCount, rememberProblem }, { alreadyStarted: true },
-// or { error } (shown on the panel).
+// or { error } (shown on the panel in red, or in blue with isInformation: true).
 resolver.define('activate', async ({ payload, context }) => {
   const incidentKey = issueKeyFrom(context);
   if (!(await canChangeIncident(incidentKey))) return { error: NOT_ALLOWED };
@@ -336,7 +336,10 @@ resolver.define('activate', async ({ payload, context }) => {
   const systems = picked ? [picked] : matched;
   const systemIds = systems.map((system) => system.id);
   const departmentIds = departmentIdsFor(await listMappings(), systemIds);
-  if (departmentIds.length === 0) return { error: noDepartmentsText(joinNames(systems.map((system) => system.name))) };
+  if (departmentIds.length === 0) {
+    // Nothing went wrong, so isInformation makes the panel show this in blue, not red
+    return { error: noDepartmentsText(joinNames(systems.map((system) => system.name))), isInformation: true };
+  }
 
   // Who chose the system is saved only when a person chose it by hand
   const started = await startDowntime(

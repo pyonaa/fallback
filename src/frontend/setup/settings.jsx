@@ -56,7 +56,8 @@ export const SettingsScreen = () => {
           improvementIssueTypeId: settings.improvementIssueTypeId ?? '',
         });
       } catch (err) {
-        setError(err.message);
+        console.error("Couldn't load the settings:", err);
+        setError("Couldn't load the settings. Reload the page to try again.");
       }
     };
     load();
@@ -76,7 +77,8 @@ export const SettingsScreen = () => {
       if (result.error) setError(result.error); // e.g. a deadline of 0: nothing was saved
       else setMessage('Settings saved.');
     } catch (err) {
-      setError(err.message);
+      console.error("Couldn't save the settings:", err);
+      setError("Couldn't save. Check your connection and try again.");
     }
     setSaving(false);
   };

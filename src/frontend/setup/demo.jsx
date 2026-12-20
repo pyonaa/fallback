@@ -25,7 +25,8 @@ export const DemoScreen = () => {
 
   // Runs one backend action (src/resolvers/setup.js) and shows how it went.
   // describe turns a successful result into the message on screen.
-  const run = async (action, describe) => {
+  // failedText is shown when the action couldn't be run, e.g. the connection dropped.
+  const run = async (action, describe, failedText) => {
     setWorking(true);
     setMessage(null);
     setError(null);
@@ -34,7 +35,8 @@ export const DemoScreen = () => {
       if (result.error) setError(result.error); // e.g. something is already saved
       else setMessage(describe(result));
     } catch (err) {
-      setError(err.message);
+      console.error(`${action} didn't work:`, err);
+      setError(failedText);
     }
     setWorking(false);
   };
@@ -44,12 +46,17 @@ export const DemoScreen = () => {
       'loadDemoHospital',
       ({ saved }) =>
         `Sample hospital loaded: ${saved.systems} systems, ${saved.departments} departments ` +
-        `and ${saved.procedures} procedures, plus the phone tree and settings.`
+        `and ${saved.procedures} procedures, plus the phone tree and settings.`,
+      "Couldn't load the demo hospital. Check your connection and try again."
     );
 
   const reset = () => {
     setIsConfirmOpen(false);
-    return run('resetAllData', ({ deleted }) => `Reset done. Records deleted: ${deleted}.`);
+    return run(
+      'resetAllData',
+      ({ deleted }) => `Reset done. Records deleted: ${deleted}.`,
+      "Couldn't finish the reset. Check your connection and try again."
+    );
   };
 
   return (
@@ -65,7 +72,7 @@ export const DemoScreen = () => {
         <Button appearance="primary" onClick={load} isDisabled={working}>
           Load demo hospital
         </Button>
-        <Button appearance="danger" onClick={() => setIsConfirmOpen(true)} isDisabled={working}>
+        <Button onClick={() => setIsConfirmOpen(true)} isDisabled={working}>
           Reset
         </Button>
       </Inline>

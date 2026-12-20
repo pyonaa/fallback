@@ -136,21 +136,21 @@ export const countText = (count, word) => `${count} ${word}${count === 1 ? '' : 
 // How a department acknowledged, in the board's words. Saving acknowledgements is task #28.
 // An advance acknowledgement (task #30) uses the words for where it came from (advanceFrom).
 // Downtime Coach (task #38) uses the same words as the portal and the incident panel.
-export const ACKNOWLEDGED_HOW = { portal: 'from phone', board: 'recorded on the board', agent: 'through Downtime Coach' };
+export const ACKNOWLEDGED_HOW = { portal: 'from the portal', board: 'recorded on the board', agent: 'through Downtime Coach' };
 
 const acknowledgedEventText = ({ name, acknowledgedBy, acknowledgedHow, advanceFrom }) => {
   if (acknowledgedHow === 'advance' && advanceFrom === 'portal') {
-    return `${name} acknowledged in advance from phone (${acknowledgedBy}).`;
+    return `${name} acknowledged in advance from the portal (${acknowledgedBy}).`;
   }
   if (acknowledgedHow === 'advance') return `${name} acknowledged in advance on the board for ${acknowledgedBy}.`;
-  if (acknowledgedHow === 'portal') return `${name} acknowledged from phone (${acknowledgedBy}).`;
+  if (acknowledgedHow === 'portal') return `${name} acknowledged from the portal (${acknowledgedBy}).`;
   if (acknowledgedHow === 'board') return `${name} acknowledged on the board for ${acknowledgedBy}.`;
   if (acknowledgedHow === 'agent') return `${name} acknowledged through Downtime Coach (${acknowledgedBy}).`;
   return `${name} acknowledged (${acknowledgedBy}).`;
 };
 
 // The note on an acknowledged card for an advance acknowledgement:
-// "Carla Dimaano · from phone, 18:20", or with the date, "Carla Dimaano · from phone, 12 Dec, 18:20"
+// "Carla Dimaano · from the portal, 18:20", or with the date, "Carla Dimaano · from the portal, 12 Dec, 18:20"
 const advanceNote = (acknowledgement, when) =>
   `${acknowledgement.acknowledgedBy} · ${ACKNOWLEDGED_HOW[acknowledgement.advanceFrom]}, ${when}`;
 

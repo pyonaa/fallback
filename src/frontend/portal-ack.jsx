@@ -101,7 +101,7 @@ const bigInitialsBase = {
   borderRadius: 'radius.xlarge',
 };
 const bigInitials = xcss({ ...bigInitialsBase, backgroundColor: 'color.background.accent.red.subtlest' });
-// Blue before a planned downtime starts, because nothing is late yet
+// Blue while nothing is late yet: still waiting, or before a planned downtime starts
 const plannedInitials = xcss({ ...bigInitialsBase, backgroundColor: 'color.background.accent.blue.subtlest' });
 const smallInitials = xcss({
   width: '44px',
@@ -291,7 +291,8 @@ const HeaderCard = ({ activation, title, subtitle, lead }) => (
 
 // ----- Status tiles -----
 
-const StatusTile = ({ style, color, label, value, emptyText }) => (
+// emptyColor (optional) is the colour of emptyText. Without it, emptyText uses the label's colour.
+const StatusTile = ({ style, color, label, value, emptyText, emptyColor = color }) => (
   <Box xcss={style}>
     <Stack space="space.050">
       <Text weight="bold" color={color}>
@@ -309,7 +310,7 @@ const StatusTile = ({ style, color, label, value, emptyText }) => (
         </Heading>
       </Box>
       {emptyText && (
-        <Text size="small" color={color}>
+        <Text size="small" color={emptyColor}>
           {emptyText}
         </Text>
       )}
@@ -329,14 +330,15 @@ const StatusTiles = ({ myDepartments }) => {
         color="color.text.danger"
         label="Overdue"
         value={String(overdue)}
-        emptyText={overdue === 0 && 'Nobody overdue'}
+        emptyText={overdue === 0 && 'Nobody is overdue.'}
+        emptyColor="color.text.subtle" // grey, because red is only for overdue
       />
       <StatusTile
         style={waitingTile}
         color="color.text.accent.blue.bolder"
         label="Waiting"
         value={String(waiting)}
-        emptyText={waiting === 0 && 'Nobody still waiting'}
+        emptyText={waiting === 0 && 'Nobody is waiting.'}
       />
       <StatusTile
         style={onPaperTile}
@@ -359,7 +361,7 @@ const PlannedStatusTiles = ({ myDepartments }) => {
         color="color.text.accent.blue.bolder"
         label="Not acknowledged yet"
         value={String(notYet)}
-        emptyText={notYet === 0 && 'All acknowledged'}
+        emptyText={notYet === 0 && 'Everyone has acknowledged.'}
       />
       <StatusTile
         style={onPaperTile}
@@ -445,7 +447,7 @@ const startsInLozenge = (activation) =>
 const FeaturedCard = ({ department, banner, result, onAcknowledge, onOpenProcedure }) => {
   const { name, status, role, coordinator, backup } = department;
   const isOverdue = status === 'overdue';
-  // Before a planned downtime starts nothing is late, so the card uses blue instead of red
+  // Nothing is ever overdue before a planned downtime starts
   const isPlanned = isScheduled(banner.activation);
 
   let lozenge = <Lozenge appearance="inprogress">{`${formatMinutes(banner.minutesLeft).toUpperCase()} LEFT`}</Lozenge>;
@@ -462,8 +464,8 @@ const FeaturedCard = ({ department, banner, result, onAcknowledge, onOpenProcedu
         <Inline space="space.200" alignBlock="start">
           <InitialsTile
             name={name}
-            style={isPlanned ? plannedInitials : bigInitials}
-            color={isPlanned ? 'color.text.accent.blue.bolder' : 'color.text.danger'}
+            style={isOverdue ? bigInitials : plannedInitials}
+            color={isOverdue ? 'color.text.danger' : 'color.text.accent.blue.bolder'}
             size="large"
           />
           <Box xcss={fillRest}>
@@ -727,6 +729,7 @@ const RecoveryCard = ({ task, activationId, onSaved }) => {
 
 const App = () => {
   const [banner, setBanner] = useState(null); // the last data that loaded, or null
+  const [refreshFailed, setRefreshFailed] = useState(false); // true when the last load didn't work
   const [ack, setAck] = useState(null); // the last Acknowledge press and its result
   const [openProcedureId, setOpenProcedureId] = useState(null); // department whose procedure is open, or null
   // Department IDs in the order their cards are shown. A "ref" is remembered between
@@ -734,12 +737,18 @@ const App = () => {
   const cardOrder = useRef([]);
 
   // "invoke" calls getPortalBanner in src/resolvers/portal.js.
-  // If a refresh fails, the last good data stays on screen.
+  // If a refresh fails, the last good data stays on screen, with a warning above it.
   const load = useCallback(
     () =>
       invoke('getPortalBanner')
-        .then(setBanner)
-        .catch((error) => console.error("Couldn't load the Fallback banner:", error)),
+        .then((result) => {
+          setBanner(result);
+          setRefreshFailed(false);
+        })
+        .catch((error) => {
+          console.error("Couldn't load the Fallback banner:", error);
+          setRefreshFailed(true);
+        }),
     []
   );
 
@@ -772,6 +781,13 @@ const App = () => {
   // Nothing active, or the first load hasn't worked yet: show nothing at all
   if (!banner?.activation) return null;
 
+  // Goes away at the next load that works
+  const refreshWarning = refreshFailed && (
+    <SectionMessage appearance="warning">
+      <Text>Couldn't refresh, so this may be out of date. Trying again every 30 seconds.</Text>
+    </SectionMessage>
+  );
+
   // During recovery only coordinators and backups see anything: their own back-entry cards
   if (banner.activation.status === 'recovering') {
     if (banner.recoveryTasks.length === 0) return null;
@@ -779,6 +795,13 @@ const App = () => {
       <Stack alignInline="center">
         <Box xcss={contentStyle}>
           <Stack space="space.200">
+            {refreshWarning}
+            {/* After a drill, so practice back-entry isn't mistaken for real. Inline keeps the badge as wide as its text. */}
+            {banner.activation.type === 'drill' && (
+              <Inline>
+                <StateBadge activation={banner.activation} />
+              </Inline>
+            )}
             {banner.recoveryTasks.map((task) => (
               <RecoveryCard key={task.id} task={task} activationId={banner.activation.id} onSaved={load} />
             ))}
@@ -828,6 +851,7 @@ const App = () => {
     <Stack alignInline="center">
       <Box xcss={contentStyle}>
         <Stack space="space.300">
+          {refreshWarning}
           <HeaderCard activation={activation} title={title} subtitle={subtitle} lead={banner.incidentLead} />
           {myDepartments.length === 0 && <WhatThisMeans banner={banner} />}
           {myDepartments.length > 0 && !isPlanned && <StatusTiles myDepartments={myDepartments} />}
@@ -835,11 +859,11 @@ const App = () => {
 
           {needsYou.length > 0 && (
             <Stack space="space.150">
-              {/* Before a planned downtime starts nothing is urgent yet, so the count is blue, not red */}
+              {/* The count is red only if one of these departments is overdue, otherwise blue */}
               <SectionHeading
                 title={isPlanned ? 'Get ready' : 'Needs you now'}
                 count={needsYou.length}
-                badgeAppearance={isPlanned ? 'primary' : 'important'}
+                badgeAppearance={needsYou.some((department) => department.status === 'overdue') ? 'important' : 'primary'}
               />
               {/* Two cards per row; "stretch" makes the two the same height */}
               {inPairs(needsYou).map((pair) => (

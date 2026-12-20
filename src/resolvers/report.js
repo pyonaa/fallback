@@ -44,6 +44,10 @@ const formatMinutes = (minutes) => {
   return parts.filter(Boolean).join(' ') || '0 min';
 };
 
+// A response time or the median, in whole minutes rounded down: "6 min", or "Under 1 min" for 0.
+// Rounded down, so a department that was on time never shows as many minutes as the deadline.
+const formatResponse = (minutes) => (minutes < 1 ? 'Under 1 min' : formatMinutes(minutes));
+
 // "Sat 12 Dec 2026" on the hospital's clock
 const formatFullDate = (isoTime, timeZone) =>
   `${formatShortDate(isoTime, timeZone)} ${new Date(isoTime).toLocaleDateString('en-GB', { year: 'numeric', timeZone })}`;
@@ -58,7 +62,7 @@ const median = (numbers) => {
 };
 
 // Works out a drill's numbers from its saved times. Used for this drill and for the last one.
-// Minutes are rounded up, so someone 30 seconds late is never "0 min late".
+// The median is rounded down, like the response times (see formatResponse). Recovery time is rounded up.
 const loadResults = async (drill, deadlineSetting) => {
   const deadlineMinutes = drill.ackDeadlineMinutes ?? deadlineSetting; // older drills didn't save their own
   const startedAt = Date.parse(drill.startedAt);
@@ -92,7 +96,7 @@ const loadResults = async (drill, deadlineSetting) => {
     overdueCount: acknowledgements.length - onTimeCount, // late, or never acknowledged
     coverage: `${Math.round((onTimeCount / acknowledgements.length) * 100)}%`,
     // null when nobody acknowledged
-    medianMinutes: medianTime === null ? null : Math.ceil(medianTime / MINUTE),
+    medianMinutes: medianTime === null ? null : Math.floor(medianTime / MINUTE),
     doneCount: doneTimes.length,
     // null while any back-entry task isn't done
     recoveryMinutes: allDone ? Math.ceil((Math.max(...doneTimes) - Date.parse(drill.endedAt)) / MINUTE) : null,
@@ -110,13 +114,14 @@ const findLastDrill = (drill, activations) => {
 };
 
 // One department's result: how long it took, if it was late, and who acknowledged and how.
-// responseMinutes is null if it never acknowledged.
+// responseMinutes (rounded up, for the bar) and responseText are null if it never acknowledged.
 const loadDepartment = async (acknowledgement, drill, deadlineAt) => {
   const { departmentId, acknowledgedAt, acknowledgedBy, acknowledgedHow, recordedByAccountId } = acknowledgement;
   // A department deleted from setup since the drill shows its ID as its name, with no coordinator or backup
   const department = (await getDepartment(departmentId)) ?? { id: departmentId, name: departmentId };
   const acknowledgedTime = acknowledgedAt ? Date.parse(acknowledgedAt) : null;
   const isLate = acknowledgedTime !== null && acknowledgedTime >= deadlineAt;
+  const responseTime = acknowledgedTime === null ? null : acknowledgedTime - Date.parse(drill.startedAt);
   return {
     id: department.id,
     name: department.name,
@@ -128,8 +133,9 @@ const loadDepartment = async (acknowledgement, drill, deadlineAt) => {
     how: ACKNOWLEDGED_HOW[acknowledgedHow],
     // On the board, the account is the person who pressed the button, not the one who acknowledged
     byBackup: acknowledgedHow !== 'board' && roleIn(department, recordedByAccountId)?.role === 'backup',
-    responseMinutes:
-      acknowledgedTime === null ? null : Math.ceil((acknowledgedTime - Date.parse(drill.startedAt)) / MINUTE),
+    responseMinutes: responseTime === null ? null : Math.ceil(responseTime / MINUTE),
+    responseText: responseTime === null ? null : formatResponse(Math.floor(responseTime / MINUTE)),
+    // Rounded up, so someone 30 seconds late is never "0 min late".
     // At least 1, because exactly at the deadline already counts as late
     minutesLate: isLate ? Math.max(1, Math.ceil((acknowledgedTime - deadlineAt) / MINUTE)) : 0,
   };
@@ -147,13 +153,21 @@ const describeWho = (department, deadlinePassed) => {
 };
 
 // "Deadline passed: Ward 3B and ICU overdue. Ward 3B's backup, Miguel Soriano, was asked at 10:55. ICU has no backup."
+// Backups asked at the same time share one sentence: "Ward 3B's and Laboratory's backups were asked at 10:55."
 const deadlineEventText = (overdue, timeZone) => {
-  const asked = overdue
+  const askedTogether = {}; // the departments whose backup was asked at each clock time, e.g. "10:55"
+  overdue
     .filter((department) => department.backup && department.escalatedAt)
-    .map(
-      ({ name, backup, escalatedAt }) =>
-        `${name}'s backup, ${backup.name}, was asked at ${formatClockTime(escalatedAt, timeZone)}.`
-    );
+    .forEach((department) => {
+      const time = formatClockTime(department.escalatedAt, timeZone);
+      askedTogether[time] ??= [];
+      askedTogether[time].push(department);
+    });
+  const asked = Object.entries(askedTogether).map(([time, group]) =>
+    group.length === 1
+      ? `${group[0].name}'s backup, ${group[0].backup.name}, was asked at ${time}.`
+      : `${joinNames(group.map((department) => `${department.name}'s`))} backups were asked at ${time}.`
+  );
   // Leaves out departments deleted from setup (no coordinator), because we can't know if they had a backup
   const noBackup = overdue
     .filter((department) => department.coordinator && !department.backup)
@@ -316,12 +330,14 @@ const loadFindings = async (details) => {
 // Everything the report screen shows, ready to display. payload: { activationId }
 // Anyone who can open the command board may see it. No account IDs are sent.
 // The first time it runs for a drill, it also saves the drill's findings (see loadFindings).
-// Returns { report }, or { error } when there is no report for that ID.
+// Returns { report }, or { error } when there is no report for that ID
+// (shown in red, or in blue with isInformation: true).
 resolver.define('getReadinessReport', async ({ payload }) => {
   const activationId = payload?.activationId;
   const drill = typeof activationId === 'string' && activationId ? await getActivation(activationId) : null;
   if (drill?.type !== 'drill') return { error: 'This drill no longer exists. Reload the page.' };
-  if (!hasEnded(drill)) return { error: "This drill hasn't ended yet, so it has no report." };
+  // Nothing went wrong, so isInformation makes the screen show this in blue, not red
+  if (!hasEnded(drill)) return { error: "This drill hasn't ended yet, so it has no report.", isInformation: true };
 
   // Same defaults as the Settings tab when nothing is saved yet
   const { ackDeadlineMinutes, procedureReviewMonths, timeZone } = (await getSettings()) ?? demoHospital.settings;
@@ -391,9 +407,9 @@ resolver.define('getReadinessReport', async ({ payload }) => {
       },
       median: {
         // null when nobody acknowledged, so the screen can say so
-        value: results.medianMinutes === null ? null : formatMinutes(results.medianMinutes),
+        value: results.medianMinutes === null ? null : formatResponse(results.medianMinutes),
         detail: `To acknowledge, ${acknowledgedCount} of ${total}`,
-        compare: last && last.medianMinutes !== null ? `vs ${formatMinutes(last.medianMinutes)}` : null,
+        compare: last && last.medianMinutes !== null ? `vs ${formatResponse(last.medianMinutes).toLowerCase()}` : null,
       },
       recovery: {
         value: results.recoveryMinutes === null ? 'Pending' : formatMinutes(results.recoveryMinutes),
@@ -406,13 +422,13 @@ resolver.define('getReadinessReport', async ({ payload }) => {
       deadlineText: `Deadline ${formatMinutes(deadlineMinutes)}`,
       scaleMinutes,
       departments: departments.map((department) => {
-        const { id, name, responseMinutes, minutesLate } = department;
+        const { id, name, responseMinutes, responseText, minutesLate } = department;
         const lateText = minutesLate > 0 ? ` · ${formatMinutes(minutesLate)} late` : '';
         return {
           id,
           name,
           responseMinutes, // null if it never acknowledged: no bar
-          timeText: responseMinutes === null ? 'Never acknowledged' : `${formatMinutes(responseMinutes)}${lateText}`,
+          timeText: responseMinutes === null ? 'Never acknowledged' : `${responseText}${lateText}`,
           isLate: minutesLate > 0,
           who: describeWho(department, deadlinePassed),
         };
