@@ -22,6 +22,7 @@ const activationKey = (...ids) => joinKey('act', ...ids); // act:<activationId>
 const acknowledgementKey = (...ids) => joinKey('ack', ...ids); // ack:<activationId>:<departmentId>
 const recoveryTaskKey = (...ids) => joinKey('rec', ...ids); // rec:<activationId>:<departmentId>
 const findingKey = (...ids) => joinKey('find', ...ids); // find:<activationId>:<n>
+const reviewKey = (...ids) => joinKey('review', ...ids); // review:<activationId>
 
 // Returns every saved value whose key starts with keyStart, as a plain array.
 // The ":" added at the end makes "ack:INC-12:" match only INC-12, not INC-120.
@@ -293,6 +294,29 @@ export const saveFinding = (finding) =>
   kvs.set(findingKey(finding.activationId, finding.n), finding);
 export const getFinding = (activationId, n) => kvs.get(findingKey(activationId, n));
 export const listFindings = (activationId) => listValues(findingKey(activationId));
+
+// ----- After-action reviews: { activationId, jiraTaskKey, createdAt, lockedUntil } (task #54) -----
+
+export const getReview = (activationId) => kvs.get(reviewKey(activationId));
+export const saveReview = (review) => kvs.set(reviewKey(review.activationId), review);
+
+// Saves review (with a new lockedUntil time), but only if the saved record is still exactly current,
+// the record as just read with getReview (undefined if there was none yet).
+// Returns true only for the call that locked it, so if two admins press the button at the same moment,
+// only one of them creates Jira tasks. Works like markOverdue: it saves and gets back the record it replaced.
+export const lockReview = async (current, review) => {
+  const key = reviewKey(review.activationId);
+  // PREVIOUS makes Forge give back the value that this save replaced
+  const replaced = await kvs.set(key, review, { keyPolicy: 'OVERRIDE', returnValue: 'PREVIOUS' });
+  const previous = replaced?.value;
+  // Both records are built by the same code, so their fields are always in the same order
+  if (JSON.stringify(previous) === JSON.stringify(current)) return true;
+
+  // Someone else changed it first, so put their record back
+  if (previous) await kvs.set(key, previous);
+  else await kvs.delete(key);
+  return false;
+};
 
 // ----- All records -----
 
