@@ -330,7 +330,7 @@ const StatusTiles = ({ myDepartments }) => {
         color="color.text.danger"
         label="Overdue"
         value={String(overdue)}
-        emptyText={overdue === 0 && 'Nobody overdue'}
+        emptyText={overdue === 0 && 'Nobody is overdue.'}
         emptyColor="color.text.subtle" // grey, because red is only for overdue
       />
       <StatusTile
@@ -338,7 +338,7 @@ const StatusTiles = ({ myDepartments }) => {
         color="color.text.accent.blue.bolder"
         label="Waiting"
         value={String(waiting)}
-        emptyText={waiting === 0 && 'Nobody still waiting'}
+        emptyText={waiting === 0 && 'Nobody is waiting.'}
       />
       <StatusTile
         style={onPaperTile}
@@ -361,7 +361,7 @@ const PlannedStatusTiles = ({ myDepartments }) => {
         color="color.text.accent.blue.bolder"
         label="Not acknowledged yet"
         value={String(notYet)}
-        emptyText={notYet === 0 && 'All acknowledged'}
+        emptyText={notYet === 0 && 'Everyone has acknowledged.'}
       />
       <StatusTile
         style={onPaperTile}
@@ -729,6 +729,7 @@ const RecoveryCard = ({ task, activationId, onSaved }) => {
 
 const App = () => {
   const [banner, setBanner] = useState(null); // the last data that loaded, or null
+  const [refreshFailed, setRefreshFailed] = useState(false); // true when the last load didn't work
   const [ack, setAck] = useState(null); // the last Acknowledge press and its result
   const [openProcedureId, setOpenProcedureId] = useState(null); // department whose procedure is open, or null
   // Department IDs in the order their cards are shown. A "ref" is remembered between
@@ -736,12 +737,18 @@ const App = () => {
   const cardOrder = useRef([]);
 
   // "invoke" calls getPortalBanner in src/resolvers/portal.js.
-  // If a refresh fails, the last good data stays on screen.
+  // If a refresh fails, the last good data stays on screen, with a warning above it.
   const load = useCallback(
     () =>
       invoke('getPortalBanner')
-        .then(setBanner)
-        .catch((error) => console.error("Couldn't load the Fallback banner:", error)),
+        .then((result) => {
+          setBanner(result);
+          setRefreshFailed(false);
+        })
+        .catch((error) => {
+          console.error("Couldn't load the Fallback banner:", error);
+          setRefreshFailed(true);
+        }),
     []
   );
 
@@ -774,6 +781,13 @@ const App = () => {
   // Nothing active, or the first load hasn't worked yet: show nothing at all
   if (!banner?.activation) return null;
 
+  // Goes away at the next load that works
+  const refreshWarning = refreshFailed && (
+    <SectionMessage appearance="warning">
+      <Text>Couldn't refresh, so this may be out of date. Trying again every 30 seconds.</Text>
+    </SectionMessage>
+  );
+
   // During recovery only coordinators and backups see anything: their own back-entry cards
   if (banner.activation.status === 'recovering') {
     if (banner.recoveryTasks.length === 0) return null;
@@ -781,6 +795,7 @@ const App = () => {
       <Stack alignInline="center">
         <Box xcss={contentStyle}>
           <Stack space="space.200">
+            {refreshWarning}
             {/* After a drill, so practice back-entry isn't mistaken for real. Inline keeps the badge as wide as its text. */}
             {banner.activation.type === 'drill' && (
               <Inline>
@@ -836,6 +851,7 @@ const App = () => {
     <Stack alignInline="center">
       <Box xcss={contentStyle}>
         <Stack space="space.300">
+          {refreshWarning}
           <HeaderCard activation={activation} title={title} subtitle={subtitle} lead={banner.incidentLead} />
           {myDepartments.length === 0 && <WhatThisMeans banner={banner} />}
           {myDepartments.length > 0 && !isPlanned && <StatusTiles myDepartments={myDepartments} />}

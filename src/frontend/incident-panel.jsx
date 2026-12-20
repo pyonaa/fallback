@@ -41,7 +41,7 @@ const countText = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 // "is" for one system, "are" for several: "Lab orders and Radiology are down"
 const isAre = (systemCount) => (systemCount === 1 ? 'is' : 'are');
 
-const TEAM_ONLY = 'The incident team can activate it here.';
+const TEAM_ONLY = 'The incident team or a Jira admin can start the downtime here.';
 
 // ----- Styles -----
 // xcss describes how a Box looks. Colours and spacing are Atlassian tokens (named design values).
@@ -380,7 +380,8 @@ const App = () => {
   const loadCount = useRef(0);
 
   // "invoke" calls getPanel in src/resolvers/incidentPanel.js.
-  // Gives back true when this load's data is now showing. If it fails, the last data stays on screen.
+  // Gives back true when this load's data is now showing. If it fails, the last data stays on screen,
+  // with a warning above it.
   const load = useCallback(() => {
     loadCount.current += 1;
     const thisLoad = loadCount.current;
@@ -494,10 +495,20 @@ const App = () => {
   }
   if (!panel) return <Spinner label="Loading" />;
 
-  const noticeMessage = notice && (
-    <SectionMessage appearance={notice.appearance}>
-      <Text>{notice.text}</Text>
-    </SectionMessage>
+  // Shown at the top of the panel: a warning while refreshing doesn't work, and the message about the last Activate
+  const noticeMessage = (
+    <>
+      {loadFailed && (
+        <SectionMessage appearance="warning">
+          <Text>Couldn't refresh, so this may be out of date. Trying again every 30 seconds.</Text>
+        </SectionMessage>
+      )}
+      {notice && (
+        <SectionMessage appearance={notice.appearance}>
+          <Text>{notice.text}</Text>
+        </SectionMessage>
+      )}
+    </>
   );
   const saveFailedMessage = saveFailed && (
     <SectionMessage appearance="error">

@@ -316,12 +316,14 @@ const loadFindings = async (details) => {
 // Everything the report screen shows, ready to display. payload: { activationId }
 // Anyone who can open the command board may see it. No account IDs are sent.
 // The first time it runs for a drill, it also saves the drill's findings (see loadFindings).
-// Returns { report }, or { error } when there is no report for that ID.
+// Returns { report }, or { error } when there is no report for that ID
+// (shown in red, or in blue with isInformation: true).
 resolver.define('getReadinessReport', async ({ payload }) => {
   const activationId = payload?.activationId;
   const drill = typeof activationId === 'string' && activationId ? await getActivation(activationId) : null;
   if (drill?.type !== 'drill') return { error: 'This drill no longer exists. Reload the page.' };
-  if (!hasEnded(drill)) return { error: "This drill hasn't ended yet, so it has no report." };
+  // Nothing went wrong, so isInformation makes the screen show this in blue, not red
+  if (!hasEnded(drill)) return { error: "This drill hasn't ended yet, so it has no report.", isInformation: true };
 
   // Same defaults as the Settings tab when nothing is saved yet
   const { ackDeadlineMinutes, procedureReviewMonths, timeZone } = (await getSettings()) ?? demoHospital.settings;

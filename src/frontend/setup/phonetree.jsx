@@ -43,7 +43,8 @@ export const PhoneTreeScreen = () => {
       if (result.error) setError(result.error);
       else setPhoneTree(result.phoneTree);
     } catch (err) {
-      setError(err.message);
+      console.error("Couldn't load the phone tree:", err);
+      setError("Couldn't load the phone tree. Reload the page to try again.");
     }
   };
 
@@ -72,7 +73,8 @@ export const PhoneTreeScreen = () => {
         await loadPhoneTree();
       }
     } catch (err) {
-      setError(err.message);
+      console.error("Couldn't save the phone tree:", err);
+      setError("Couldn't save. Check your connection and try again.");
     }
     setSaving(false);
     return saved;
@@ -142,7 +144,10 @@ export const PhoneTreeScreen = () => {
         head={head}
         rows={rows}
         isLoading={phoneTree === null && !error}
-        emptyView={<Text>No one in the phone tree yet.</Text>}
+        // Still null here means the list couldn't be loaded, so it may not really be empty
+        emptyView={
+          <Text>{phoneTree === null ? "Couldn't load the phone tree. Reload the page to try again." : 'No one in the phone tree yet.'}</Text>
+        }
       />
 
       <Stack space="space.100">

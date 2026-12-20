@@ -68,7 +68,8 @@ export const DepartmentsScreen = () => {
       if (result.error) setError(result.error);
       else setDepartments(result.departments);
     } catch (err) {
-      setError(err.message);
+      console.error("Couldn't load the departments:", err);
+      setError("Couldn't load the departments. Reload the page to try again.");
     }
   };
 
@@ -102,7 +103,8 @@ export const DepartmentsScreen = () => {
         await loadDepartments();
       }
     } catch (err) {
-      setError(err.message);
+      console.error("Couldn't save the department:", err);
+      setError("Couldn't save. Check your connection and try again.");
     }
     setSaving(false);
   };
@@ -168,7 +170,10 @@ export const DepartmentsScreen = () => {
         head={head}
         rows={rows}
         isLoading={departments === null && !error}
-        emptyView={<Text>No departments yet.</Text>}
+        // Still null here means the list couldn't be loaded, so it may not really be empty
+        emptyView={
+          <Text>{departments === null ? "Couldn't load the departments. Reload the page to try again." : 'No departments yet.'}</Text>
+        }
       />
 
       <Stack space="space.100" key={formVersion}>

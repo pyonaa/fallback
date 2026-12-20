@@ -220,19 +220,30 @@ const TimeToAcknowledge = ({ report }) => (
 // ----- Past drills -----
 
 // The command board shows this card while nothing is active. It lists the newest 5 drills that have ended.
-// onOpen(drillId) opens that drill's report. Nothing shows while it loads, or if there are no past drills.
+// onOpen(drillId) opens that drill's report. Nothing shows while it loads.
 export const PastDrills = ({ onOpen }) => {
-  const [drills, setDrills] = useState([]);
+  const [drills, setDrills] = useState(null); // null means "still loading"
+  const [failed, setFailed] = useState(false); // true when the list couldn't be loaded
 
   // "invoke" calls listPastDrills in src/resolvers/report.js.
-  // If it fails, the card stays hidden and the rest of the board still works.
+  // If it fails, the card says so and the rest of the board still works.
   useEffect(() => {
     invoke('listPastDrills')
       .then((result) => setDrills(result.drills))
-      .catch((error) => console.error("Couldn't load the past drills:", error));
+      .catch((error) => {
+        console.error("Couldn't load the past drills:", error);
+        setFailed(true);
+      });
   }, []);
 
-  if (drills.length === 0) return null;
+  if (failed) {
+    return (
+      <SectionMessage appearance="error">
+        <Text>Couldn't load past drills. Reload the page to try again.</Text>
+      </SectionMessage>
+    );
+  }
+  if (!drills) return null;
   return (
     <Box xcss={whiteCard}>
       <Stack space="space.150">
@@ -240,8 +251,11 @@ export const PastDrills = ({ onOpen }) => {
           <Heading as="h2" size="small">
             Past drills
           </Heading>
-          <StateBadge isDrill />
+          {drills.length > 0 && <StateBadge isDrill />}
         </Inline>
+        {drills.length === 0 && (
+          <Text color="color.text.subtle">No drills yet. Reports show here after a drill ends.</Text>
+        )}
         {drills.map((drill) => (
           <Inline key={drill.id} spread="space-between" alignBlock="center" space="space.100" shouldWrap>
             <Text as="span">{`${drill.systemNames} drill · ${drill.whenText}`}</Text>
@@ -303,7 +317,7 @@ export const ReadinessReport = ({ activationId, onBack }) => {
     return (
       <Page>
         <ReportHeader />
-        <SectionMessage appearance="error">
+        <SectionMessage appearance={result.isInformation ? 'information' : 'error'}>
           <Stack space="space.150" alignInline="start">
             <Text>{result.error}</Text>
             <Button onClick={onBack}>Back to command board</Button>

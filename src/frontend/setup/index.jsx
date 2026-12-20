@@ -29,7 +29,10 @@ const App = () => {
     // "invoke" calls the backend function with that name, in src/resolvers/setup.js
     invoke('checkAdmin')
       .then((result) => setIsAdmin(result.isAdmin))
-      .catch((err) => setError(err.message));
+      .catch((err) => {
+        console.error("Couldn't check Jira admin permission:", err);
+        setError("Couldn't check your permissions. Reload the page to try again.");
+      });
   }, []);
 
   return (

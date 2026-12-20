@@ -307,7 +307,7 @@ const Banner = ({ board, active, overdue, waiting, acknowledged }) => {
           <Segments total={active.length} filled={acknowledged.length} />
         </BlueTile>,
         <BlueTile key="waiting" label="Waiting" value={String(waiting.length)}>
-          {waiting.length === 0 && <TileNote>Nobody still waiting</TileNote>}
+          {waiting.length === 0 && <TileNote>Nobody is waiting.</TileNote>}
         </BlueTile>,
         <BlueTile key="since" label="Since start" value={formatMinutes(board.minutesSinceStart)}>
           <TileNote>{`${board.deadlinePassed ? 'Deadline passed at' : 'Deadline at'} ${board.deadlineTime}`}</TileNote>
@@ -333,7 +333,7 @@ const PlannedBanner = ({ plan, waiting, acknowledged }) => {
           color="color.text.accent.blue.bolder"
           count={waiting.length}
           detail={
-            waiting.length > 0 ? waiting.map((department) => department.name).join(', ') : 'Everyone has acknowledged'
+            waiting.length > 0 ? waiting.map((department) => department.name).join(', ') : 'Everyone has acknowledged.'
           }
         />,
         <BlueTile key="advance" label="Acknowledged in advance" value={`${acknowledged.length} of ${total}`} space="space.100">
@@ -430,14 +430,12 @@ const DepartmentCard = ({ department, minutesLate, isSelected, onView, ack, onAc
 };
 
 // badgeAppearance gives each lane its colour (red, blue or green) on the count badge.
-// emptyDetail (optional) adds a small line under a bold emptyText.
 // isWide (optional) makes the lane twice as wide, with its cards side by side where they fit.
 const Lane = ({
   title,
   badgeAppearance,
   departments,
   emptyText,
-  emptyDetail,
   minutesLate,
   selectedId,
   onView,
@@ -468,20 +466,9 @@ const Lane = ({
         </Inline>
         {departments.length === 0 && (
           <Box xcss={whiteCard}>
-            {emptyDetail ? (
-              <Stack space="space.050">
-                <Text as="span" align="center" weight="bold">
-                  {emptyText}
-                </Text>
-                <Text as="span" align="center" size="small" color="color.text.subtle">
-                  {emptyDetail}
-                </Text>
-              </Stack>
-            ) : (
-              <Text align="center" color="color.text.subtle">
-                {emptyText}
-              </Text>
-            )}
+            <Text align="center" color="color.text.subtle">
+              {emptyText}
+            </Text>
           </Box>
         )}
         {isWide ? (
@@ -746,6 +733,13 @@ const RecoveryModal = ({ editing, setEditing, counts, onSave }) => (
 const joinNames = (names) =>
   names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 
+// Shown in Schedule downtime and Start drill when setup has no systems yet
+const NoSystemsMessage = () => (
+  <SectionMessage appearance="information">
+    <Text>No systems are set up in Fallback yet. Add them in Fallback setup first.</Text>
+  </SectionMessage>
+);
+
 const emptyForm = { name: '', systems: [], startDate: '', startTime: '', endDate: '', endTime: '' };
 
 // A date and a time side by side, also on a phone. Both are marked invalid when the error is about this row.
@@ -884,6 +878,8 @@ const ScheduleForm = ({ onClose, onSaved }) => {
         </Stack>
       </SectionMessage>
     );
+  } else if (options?.systems.length === 0) {
+    body = <NoSystemsMessage />;
   } else if (options) {
     body = (
       <Stack space="space.200">
@@ -1008,7 +1004,7 @@ const ScheduleForm = ({ onClose, onSaved }) => {
         <LoadingButton
           appearance="primary"
           isLoading={saving}
-          isDisabled={!options || nobodyToReach}
+          isDisabled={!options || options.systems.length === 0 || nobodyToReach}
           onClick={save}
         >
           Schedule
@@ -1193,6 +1189,8 @@ const StartDrillForm = ({ onClose, onStarted }) => {
         </Stack>
       </SectionMessage>
     );
+  } else if (options?.systems.length === 0) {
+    body = <NoSystemsMessage />;
   } else if (options) {
     body = (
       <Stack space="space.200">
@@ -1776,8 +1774,7 @@ const App = () => {
           title="Waiting"
           badgeAppearance="primary"
           departments={waiting}
-          emptyText="Nobody still waiting"
-          emptyDetail="Each department has acknowledged or gone overdue."
+          emptyText="Nobody is waiting."
           minutesLate={minutesLate}
           selectedId={selected?.id}
           onView={setChosenId}
@@ -1788,7 +1785,7 @@ const App = () => {
           title="Acknowledged"
           badgeAppearance="success"
           departments={acknowledged}
-          emptyText="No acknowledgements yet."
+          emptyText="Nobody has acknowledged yet."
           minutesLate={minutesLate}
           selectedId={selected?.id}
           onView={setChosenId}
