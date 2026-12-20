@@ -40,9 +40,9 @@ Forge Key-Value Store (`@forge/kvs`, needs the `storage:app` scope). Each record
 | Activation | `act:<incidentKey>` (unplanned, e.g. `act:INC-12`), `act:plan-<n>` (planned), `act:drill-<n>` (drill) | type (unplanned, planned, drill), systemIds (a list, because one incident can affect several systems), incident key (none for drills and planned downtimes), started at (planned: when the 5-minute check really started it), ended at, status (saving, scheduled, cancelling, active, recovering, closed; saving is used by planned downtimes and drills, cancelling by planned downtimes only, and both last only while a save or cancel is running). Planned only: `name`, `scheduledStart` and `scheduledEnd` (UTC; the end time starts recovery), `scheduledAt` (UTC, when the admin saved it), `scheduledByAccountId` (the admin who saved it), `departmentIds` (the departments it reaches, so a cancel deletes exactly their acknowledgements). Drill only: `ackDeadlineMinutes` (the acknowledgement deadline from settings when the drill started, so changing the setting later doesn't change its readiness report; older drills don't have it) |
 | Acknowledgement | `ack:<activationId>:<deptId>` (e.g. `ack:INC-12:emergency`) | `status` (`waiting`, `acknowledged`, `overdue`, `stood down`; stood-down departments are left out of escalation and recovery), `acknowledgedAt` (time), `acknowledgedBy` (display name), `acknowledgedHow` (`'portal'` \| `'board'` \| `'advance'` \| `'agent'`), `recordedByAccountId` (account ID of the Jira user who pressed Acknowledge), `advanceFrom` (`'portal'` \| `'board'`, only when `acknowledgedHow` is `'advance'`), `escalatedAt`, `stoodDownAt` (time) and `stoodDownByAccountId` (who stood it down; both only while stood down). Acknowledging sets `status` to `acknowledged` and keeps `escalatedAt`. |
 | Recovery task | `rec:<activationId>:<deptId>` (e.g. `rec:INC-12:emergency`) | `formsEntered` and `formsTotal` (whole numbers, both `null` until the first save), `deadline` (time), `doneAt` (time, `null` until forms entered reaches total forms; a done task can't be changed). Created only if it doesn't exist yet, so a second event can't reset it (#31). |
-| Finding | `find:<activationId>:<n>` (e.g. `find:INC-12:1`) | type, department, short text, Jira task key once created |
+| Finding | `find:<activationId>:<n>` (e.g. `find:drill-3:1`) | Only drills get findings. `activationId`, `n` (the finding's number: 1, 2, 3...), `type` (`'late'` \| `'never-acknowledged'` \| `'no-backup'` \| `'outdated-procedure'`), `departmentId`, `departmentName` (as it was when the finding was saved), `systemId` (`'outdated-procedure'` only, otherwise `null`), `text` (one short line), `jiraTaskKey` (`null` until #54 creates a task), `createdAt` (time). Findings are read by number (1, 2, 3... until one is missing), not listed, because a list can be a moment out of date. #54 saves the whole record back with only `jiraTaskKey` changed. |
 
-Reports are worked out from activations, acknowledgements and recovery tasks. They aren't stored separately unless that turns out to be too slow.
+A report's numbers are worked out each time from activations, acknowledgements and recovery tasks, and aren't stored. Its findings are saved as Finding records the first time the report opens (task #53).
 
 The storage helpers are in src/storage/index.js (#22). Jace confirms they match this section.
 
@@ -108,9 +108,22 @@ A department mapped to more than one affected system gets one acknowledgement pe
 - Known limit: two saves for the same department at the same moment: the last one wins. If saving "closed" fails, the activation stays "recovering"; it isn't retried by itself.
 
 **Review (Close the Gaps)**
-1. After a drill, compare results with the setup rules: late acknowledgements, missing backup coordinators, outdated procedure versions. Save each as a finding.
+1. The first time a drill's readiness report opens, the backend (src/resolvers/report.js) compares the drill with the setup rules and saves each problem as a finding. Finding 1 is saved last, because it shows that all of them are saved. After that, the saved findings are read back. A drill with no findings saves nothing and is worked out again next time. A department can have more than one finding. They are numbered by type, in this order, then by department name:
+   1. LATE: the department acknowledged at or after the deadline, the same rule as the readiness report. The text says how late, and if the backup coordinator acknowledged.
+   2. NEVER ACKNOWLEDGED: the department didn't acknowledge before the drill ended, even if the drill ended before the deadline.
+   3. NO BACKUP: the department has no backup coordinator in setup. If it went overdue, the text says nobody could be asked. If the drill ended before the deadline, a department that never acknowledged didn't go overdue, so the text only says there is no backup coordinator in setup. Departments deleted from setup are skipped.
+   4. OUTDATED PROCEDURE: the procedure's approval date plus `procedureReviewMonths` is on or before the day the drill started, in the hospital's time zone. If that month has no such day, its last day counts (31 Jan plus 1 month is 28 Feb, or 29 Feb in a leap year). Only procedures mapped for the drill's systems and departments are checked. Departments deleted from setup are skipped.
+
+   (Confirmed in task #53.)
 2. "Create improvement plan": one "After-action review" Jira task (timeline, numbers, findings) plus one linked Jira task per finding, in the project and issue type from settings. Each is assigned to the improvement owner from settings, with the department's coordinator named in it. The same summary shows in the app. Save the task keys.
 3. At the next drill, look up those task keys and show the trend ("3 of 4 gaps fixed").
+- Known limit: only the current procedure is saved, not its history, so OUTDATED PROCEDURE uses the procedure in setup when the report first opens.
+- Known limit: the backup coordinator, review period and department name also come from setup when the report first opens, so opening an older drill's report for the first time judges it by today's setup.
+- Known limit: saved findings don't change, but the rest of the report is worked out each time, so the two can differ after a setup change.
+- Known limit: a drill with no findings is checked again each time its report opens, so a later setup change can give it findings.
+- Known limit: findings exist only once someone has opened the drill's readiness report. This matters for #55, which looks back at the last drill.
+- Known limit: two people opening a report for the first time at the same moment save the same findings, with slightly different `createdAt` times. If setup changes between those two saves, or between a failed save and the next try, the findings could mix both versions.
+- Known limit: a very slow first opening could overwrite a task key that #54 had just saved. This is very unlikely.
 
 **Readiness report**
 - For one drill that has ended (status recovering or closed). An active drill has no report yet. The backend is src/resolvers/report.js (#37).
