@@ -41,6 +41,7 @@ Forge Key-Value Store (`@forge/kvs`, needs the `storage:app` scope). Each record
 | Acknowledgement | `ack:<activationId>:<deptId>` (e.g. `ack:INC-12:emergency`) | `status` (`waiting`, `acknowledged`, `overdue`, `stood down`; stood-down departments are left out of escalation and recovery), `acknowledgedAt` (time), `acknowledgedBy` (display name), `acknowledgedHow` (`'portal'` \| `'board'` \| `'advance'` \| `'agent'`), `recordedByAccountId` (account ID of the Jira user who pressed Acknowledge), `advanceFrom` (`'portal'` \| `'board'`, only when `acknowledgedHow` is `'advance'`), `escalatedAt`, `stoodDownAt` (time) and `stoodDownByAccountId` (who stood it down; both only while stood down). Acknowledging sets `status` to `acknowledged` and keeps `escalatedAt`. |
 | Recovery task | `rec:<activationId>:<deptId>` (e.g. `rec:INC-12:emergency`) | `formsEntered` and `formsTotal` (whole numbers, both `null` until the first save), `deadline` (time), `doneAt` (time, `null` until forms entered reaches total forms; a done task can't be changed). Created only if it doesn't exist yet, so a second event can't reset it (#31). |
 | Finding | `find:<activationId>:<n>` (e.g. `find:drill-3:1`) | Only drills get findings. `activationId`, `n` (the finding's number: 1, 2, 3...), `type` (`'late'` \| `'never-acknowledged'` \| `'no-backup'` \| `'outdated-procedure'`), `departmentId`, `departmentName` (as it was when the finding was saved), `systemId` (`'outdated-procedure'` only, otherwise `null`), `text` (one short line), `jiraTaskKey` (`null` until #54 creates a task), `createdAt` (time). Findings are read by number (1, 2, 3... until one is missing), not listed, because a list can be a moment out of date. #54 saves the whole record back with only `jiraTaskKey` changed. |
+| After-action review | `review:<activationId>` (e.g. `review:drill-3`) | Saved when "Create improvement plan" is first pressed (#54). `activationId`, `jiraTaskKey` (the "After-action review" Jira task, `null` until Jira creates it), `createdAt` (time), `lockedUntil` (time, or `null`: while a press is creating tasks, others get "Someone else is creating this improvement plan right now"; after 1 minute the lock counts as gone, in case a run crashed). |
 
 A report's numbers are worked out each time from activations, acknowledgements and recovery tasks, and aren't stored. Its findings are saved as Finding records the first time the report opens (task #53).
 
@@ -115,7 +116,15 @@ A department mapped to more than one affected system gets one acknowledgement pe
    4. OUTDATED PROCEDURE: the procedure's approval date plus `procedureReviewMonths` is on or before the day the drill started, in the hospital's time zone. If that month has no such day, its last day counts (31 Jan plus 1 month is 28 Feb, or 29 Feb in a leap year). Only procedures mapped for the drill's systems and departments are checked. Departments deleted from setup are skipped.
 
    (Confirmed in task #53.)
-2. "Create improvement plan": one "After-action review" Jira task (timeline, numbers, findings) plus one linked Jira task per finding, in the project and issue type from settings. Each is assigned to the improvement owner from settings, with the department's coordinator named in it. The same summary shows in the app. Save the task keys.
+2. "Create improvement plan": one "After-action review" Jira task (timeline, numbers, findings) plus one linked Jira task per finding, in the project and issue type from settings. Each is assigned to the improvement owner from settings, with the department's coordinator named in it. The same summary shows in the app. Save the task keys. (Built in task #54, in src/resolvers/report.js.)
+   - Only Jira admins see and may press the button. It shows under the finding boxes once the drill has ended, and only if the drill has findings. Until the improvement owner, project and issue type are chosen in setup, the button is turned off.
+   - The Jira calls use `.asUser()`, so the admin needs permission to create, assign and link issues in the improvement project.
+   - The review task's numbers and timeline are a snapshot from the moment of the press, so recovery time can still say "Pending".
+   - Each finding task is linked to the review task with Jira's standard "Relates" link. Its coordinator comes from today's setup: mentioned if they are a Jira user, otherwise named with their work extension. A department deleted from setup gets "No coordinator in setup".
+   - Each key is saved as soon as Jira gives it. If something fails, the button says "Try again" and creates only what is still missing (the review task, then findings without a `jiraTaskKey`), then links every finding again; Jira treats a repeated link as one.
+   - Known limit: if Jira creates a task but saving its key fails, Try again creates that task a second time.
+   - Known limit: an improvement project whose issue type has required fields other than summary, description and assignee makes Jira refuse the tasks. The error shows Jira's message.
+   - Known limit: Jira sites without the "Relates" link type, or with issue linking turned off, can't link the tasks.
 3. At the next drill, look up those task keys and show the trend ("3 of 4 gaps fixed").
 - Known limit: only the current procedure is saved, not its history, so OUTDATED PROCEDURE uses the procedure in setup when the report first opens.
 - Known limit: the backup coordinator, review period and department name also come from setup when the report first opens, so opening an older drill's report for the first time judges it by today's setup.
@@ -150,7 +159,7 @@ A department mapped to more than one affected system gets one acknowledgement pe
 | --- | --- | --- |
 | `storage:app` | Key-Value Store | ✅ |
 | `read:jira-work` | Issue events, reading incidents, including the incident's Affected services field (#17) | ✅ |
-| `write:jira-work` | Comments for escalation (tested in #29), Close the Gaps tasks (not tested yet) | ✅ / ⚠️ |
+| `write:jira-work` | Comments for escalation (tested in #29), Close the Gaps tasks and links (#54; covered by this scope according to Jira's REST API spec, not tested on a site yet) | ✅ / ⚠️ |
 | `read:jira-user` | Showing coordinator names | ⚠️ |
 
 Rule: as few scopes as possible. Adding a scope means redeploying and then `forge install --upgrade`. `forge lint` reports missing scopes.

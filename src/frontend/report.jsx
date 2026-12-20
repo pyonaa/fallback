@@ -1,10 +1,11 @@
 // The readiness report (task #37): how one drill went, compared with the last drill of the same system.
 // The data comes from getReadinessReport in src/resolvers/report.js, ready to show.
 // It loads once when it opens, with no automatic refresh.
+// Under the findings, Jira admins can create the improvement plan in Jira (Close the Gaps, task #54).
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { Box, Button, Heading, Inline, Lozenge, SectionMessage, Spinner, Stack, Text, xcss } from '@forge/react';
-import { invoke } from '@forge/bridge';
+import { invoke, router } from '@forge/bridge';
 import { BlueTile, EventList, Page, StateBadge, WhiteTile, bannerStyle, tilePair, whiteCard } from './board-parts';
 
 // ----- Styles -----
@@ -138,13 +139,76 @@ const FindingBox = ({ finding }) => {
           {finding.departmentName}
         </Text>
         <Text as="span">{finding.text}</Text>
+        {/* Once the improvement plan exists, the finding's Jira task opens from here */}
+        {finding.jiraTaskKey && (
+          <Button appearance="link" spacing="none" onClick={() => router.navigate(`/browse/${finding.jiraTaskKey}`)}>
+            {finding.jiraTaskKey}
+          </Button>
+        )}
       </Stack>
     </Box>
   );
 };
 
+// The improvement plan, under the finding boxes. plan comes from loadPlan in src/resolvers/report.js:
+// either doneText once every task exists, or a button (Jira admins only) and a line under it.
+// onCreated reloads the report, so the boxes show the keys of the tasks that were created.
+const ImprovementPlan = ({ activationId, plan, onCreated }) => {
+  const [isCreating, setIsCreating] = useState(false);
+  const [message, setMessage] = useState(null); // { text, isInformation } after a press that didn't finish
+
+  const create = () => {
+    setIsCreating(true);
+    setMessage(null);
+    // "invoke" calls createImprovementPlan in src/resolvers/report.js
+    invoke('createImprovementPlan', { activationId })
+      .then((result) => {
+        if (result.error) setMessage({ text: result.error, isInformation: result.isInformation });
+        return onCreated(); // even after a failure, some tasks may have been created
+      })
+      .catch((error) => {
+        console.error("Couldn't create the improvement plan:", error);
+        setMessage({ text: "Couldn't create every task. Check your connection, then press the button again." });
+      })
+      .finally(() => setIsCreating(false));
+  };
+
+  if (plan.doneText) {
+    return (
+      <Inline space="space.150" alignBlock="center" shouldWrap>
+        <Text as="span" weight="bold">
+          {plan.doneText}
+        </Text>
+        <Button onClick={() => router.navigate(`/browse/${plan.reviewTaskKey}`)}>Open review task</Button>
+      </Inline>
+    );
+  }
+
+  return (
+    <Stack space="space.100">
+      {message && (
+        <SectionMessage appearance={message.isInformation ? 'information' : 'error'}>
+          <Text>{message.text}</Text>
+        </SectionMessage>
+      )}
+      {/* "start" keeps the button as wide as its text */}
+      <Stack space="space.050" alignInline="start">
+        {plan.showButton && (
+          <Button appearance="primary" isDisabled={!plan.canCreate || isCreating} onClick={create}>
+            {isCreating ? 'Creating tasks...' : plan.buttonLabel}
+          </Button>
+        )}
+        <Text as="span" size="small" color="color.text.subtle">
+          {plan.detail}
+        </Text>
+      </Stack>
+    </Stack>
+  );
+};
+
 // What went wrong in the drill: a blue card with a white panel of boxes. Without findings there is no panel.
-const Findings = ({ findings }) => (
+// plan, activationId and onPlanCreated are for the improvement plan under the boxes (see ImprovementPlan).
+const Findings = ({ findings, plan, activationId, onPlanCreated }) => (
   <Box xcss={findingsCardStyle}>
     <Stack space="space.200">
       <Stack space="space.050">
@@ -157,7 +221,6 @@ const Findings = ({ findings }) => (
       </Stack>
       {findings.items.length > 0 && (
         <Box xcss={whiteCard}>
-          {/* This Stack leaves room for a button under the boxes (task #54) */}
           <Stack space="space.200">
             {/* "stretch" makes the boxes in a row the same height */}
             <Inline space="space.150" alignBlock="stretch" shouldWrap>
@@ -165,6 +228,7 @@ const Findings = ({ findings }) => (
                 <FindingBox key={finding.n} finding={finding} />
               ))}
             </Inline>
+            <ImprovementPlan activationId={activationId} plan={plan} onCreated={onPlanCreated} />
           </Stack>
         </Box>
       )}
@@ -342,7 +406,7 @@ export const ReadinessReport = ({ activationId, onBack }) => {
         </Inline>
         <ReportTiles report={report} />
       </Stack>
-      <Findings findings={report.findings} />
+      <Findings findings={report.findings} plan={report.plan} activationId={activationId} onPlanCreated={load} />
       {/* "stretch" keeps both cards the same height. On a phone Time to acknowledge comes first. */}
       <Inline space="space.200" alignBlock="stretch" shouldWrap>
         <Box xcss={reportCard}>
