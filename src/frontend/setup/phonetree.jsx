@@ -82,11 +82,12 @@ export const PhoneTreeScreen = () => {
 
   // Adds the form as a new last row, or puts it in place of the row being edited
   const saveForm = async () => {
-    const list = phoneTree ?? [];
+    // Without the saved list, saving would replace everyone in it with just this one person
+    if (phoneTree === null) return;
     const newList =
       editingIndex === null
-        ? [...list, form]
-        : list.map((row, index) => (index === editingIndex ? form : row));
+        ? [...phoneTree, form]
+        : phoneTree.map((row, index) => (index === editingIndex ? form : row));
     if (await saveList(newList)) showForm(emptyForm, null);
   };
 
@@ -174,7 +175,7 @@ export const PhoneTreeScreen = () => {
 
         {error && <ErrorMessage>{error}</ErrorMessage>}
         <Inline space="space.100">
-          <Button appearance="primary" onClick={saveForm} isDisabled={saving}>
+          <Button appearance="primary" onClick={saveForm} isDisabled={saving || phoneTree === null}>
             Save
           </Button>
           {editingIndex !== null && (
