@@ -154,7 +154,7 @@ const ConfirmLastDialog = ({ onKeep, onStandDown }) => (
     </ModalHeader>
     <ModalBody>
       <Text>
-        No department will be on paper any more. The downtime stays open until the incident is resolved. You can undo
+        No department will be active any more. The downtime stays open until the incident is resolved. You can undo
         this with Activate again.
       </Text>
     </ModalBody>
@@ -199,7 +199,7 @@ const LiveView = ({ panel, notice, change }) => {
       {notice}
       <Strip
         pills={<Pill style={livePill}>LIVE</Pill>}
-        title={`${panel.systemNames} ${isAre(panel.systemCount)} down · ${countText(panel.onPaperCount, 'department')} on paper`}
+        title={`${panel.systemNames} ${isAre(panel.systemCount)} down · ${countText(panel.onPaperCount, 'department')} activated`}
         detail={`${how} · since ${panel.startedTime} · deadline ${panel.deadlineTime}`}
       />
       {/* Why the last Stand down or Activate again didn't work. The table stays as it was. */}

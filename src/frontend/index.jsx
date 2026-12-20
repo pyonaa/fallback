@@ -105,7 +105,7 @@ const departmentCardBase = {
 // Every card has an outline the same colour as the card, so selecting one doesn't make it jump
 const departmentCard = xcss({ ...departmentCardBase, borderColor: 'color.border.inverse' });
 const selectedDepartmentCard = xcss({ ...departmentCardBase, borderColor: 'color.border.brand' });
-// Small "Backup asked" / "No backup" pills next to the coordinator
+// Small "Backup asked", "Backup not asked yet" and "No backup" pills next to the coordinator
 const pillBase = { paddingInline: 'space.100', paddingBlock: 'space.025', borderRadius: 'radius.full' };
 const backupAskedPill = xcss({ ...pillBase, backgroundColor: 'color.background.accent.blue.subtlest' });
 const noBackupPill = xcss({ ...pillBase, backgroundColor: 'color.background.neutral' });
@@ -399,8 +399,9 @@ const DepartmentCard = ({ department, minutesLate, isSelected, onView, ack, onAc
               </Text>
               {department.status === 'overdue' && department.backup && (
                 <Box xcss={backupAskedPill}>
+                  {/* The 5-minute check asks the backup, so that can be a few minutes after the deadline */}
                   <Text size="small" color="color.text.accent.blue.bolder">
-                    Backup asked
+                    {department.escalatedTime ? 'Backup asked' : 'Backup not asked yet'}
                   </Text>
                 </Box>
               )}

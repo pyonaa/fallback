@@ -90,7 +90,7 @@ const formatWhen = (isoTime, timeZone) => {
 };
 
 // How a department acknowledged, in the panel's words
-const ACKNOWLEDGED_HOW = { board: 'on the board', portal: 'from phone', agent: 'through Downtime Coach' };
+const ACKNOWLEDGED_HOW = { board: 'on the board', portal: 'from the portal', agent: 'through Downtime Coach' };
 
 // Table order: the departments that need attention first
 const STATUS_ORDER = ['overdue', 'waiting', 'acknowledged', 'stood down'];

@@ -130,6 +130,7 @@ A department mapped to more than one affected system gets one acknowledgement pe
 - The deadline is the drill's own `ackDeadlineMinutes`, or today's setting for older drills that don't have it.
 - "Coverage" = the share of the drill's departments that acknowledged before the deadline. Exactly at the deadline counts as late, like on the command board. (Confirmed in task #37.)
 - "Median response" = the middle value of the minutes from the drill's start to each acknowledgement. Departments that never acknowledged are left out. With an even number of acknowledgements, it is halfway between the two middle ones.
+- Response times and the median are rounded down to whole minutes, and less than a minute shows as "Under 1 min". So a department that was on time never shows as many minutes as the deadline. How late a department was is rounded up. (Changed in task #42.)
 - "Last drill" = the most recent earlier drill that has ended and had the same system or systems (the same set of `systemIds`, in any order). Never a different system's drill.
 - Known limit: if the deadline setting changes while a drill is running, the board, portal, Downtime Coach and 5-minute check use the new setting, but the report uses the one the drill saved.
 - Known limit: an acknowledgement recorded on the board always names the coordinator, even if the backup phoned in. "(backup)" only shows for acknowledgements made from the portal or through Downtime Coach.
