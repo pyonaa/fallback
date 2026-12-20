@@ -29,21 +29,24 @@ const head = {
 };
 
 export const PhoneTreeScreen = () => {
-  const [phoneTree, setPhoneTree] = useState(null); // null means "still loading"
+  const [phoneTree, setPhoneTree] = useState(null); // null means "still loading" or "couldn't load"
   const [form, setForm] = useState(emptyForm);
   // The place in the list of the row being edited, or null when adding a new row
   const [editingIndex, setEditingIndex] = useState(null);
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
 
-  // Gets the saved list from the backend (src/resolvers/setup.js)
+  // Gets the saved list from the backend (src/resolvers/setup.js).
+  // If that fails, the list goes back to null. An old list could be missing the latest change,
+  // and saving it again would undo that change.
   const loadPhoneTree = async () => {
     try {
       const result = await invoke('getPhoneTree');
+      setPhoneTree(result.error ? null : result.phoneTree);
       if (result.error) setError(result.error);
-      else setPhoneTree(result.phoneTree);
     } catch (err) {
       console.error("Couldn't load the phone tree:", err);
+      setPhoneTree(null);
       setError("Couldn't load the phone tree. Reload the page to try again.");
     }
   };
@@ -82,12 +85,17 @@ export const PhoneTreeScreen = () => {
 
   // Adds the form as a new last row, or puts it in place of the row being edited
   const saveForm = async () => {
-    const list = phoneTree ?? [];
+    // Without the saved list, saving would replace everyone in it with just this one person
+    if (phoneTree === null) return;
     const newList =
       editingIndex === null
-        ? [...list, form]
-        : list.map((row, index) => (index === editingIndex ? form : row));
-    if (await saveList(newList)) showForm(emptyForm, null);
+        ? [...phoneTree, form]
+        : phoneTree.map((row, index) => (index === editingIndex ? form : row));
+    if (await saveList(newList)) {
+      // Empties the form but keeps any error, so a failed reload after the save still shows
+      setForm(emptyForm);
+      setEditingIndex(null);
+    }
   };
 
   // Swaps a row with the one above (step -1) or below (step 1)
@@ -174,7 +182,7 @@ export const PhoneTreeScreen = () => {
 
         {error && <ErrorMessage>{error}</ErrorMessage>}
         <Inline space="space.100">
-          <Button appearance="primary" onClick={saveForm} isDisabled={saving}>
+          <Button appearance="primary" onClick={saveForm} isDisabled={saving || phoneTree === null}>
             Save
           </Button>
           {editingIndex !== null && (

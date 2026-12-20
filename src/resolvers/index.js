@@ -572,7 +572,7 @@ export const logRecoveryFor = async ({ activationId, departmentId, formsEntered,
     return { error: "Only this department's coordinator or backup, or the incident team, can log back-entry." };
   }
 
-  // ponytail: if two people save the same department at the same moment, the last save wins.
+  // If two people save the same department at the same moment, the last save wins.
   // Fine for counts; a "first save wins" check like acknowledgeDepartment's if that ever matters.
   const isDone = entered === total;
   await saveRecoveryTask({

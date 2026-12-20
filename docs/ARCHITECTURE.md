@@ -139,7 +139,7 @@ A department mapped to more than one affected system gets one acknowledgement pe
 **Demo loader and reset**
 - The loader fills in a demo hospital. On a new site, it uses the installing user for the coordinator, backup and improvement-owner roles.
 - The loader puts the installing user only into roles that have a name in the demo content; a role left null stays empty.
-- Reset clears Fallback's stored data and lists the Jira tasks it created, for manual cleanup. (Proposal, confirmed in task #24.)
+- Reset clears Fallback's stored data and shows how many records were deleted. (Proposal, confirmed in task #24.)
 
 **Phone tree**
 - Edited in setup. (Proposal, confirmed in task #23.)
