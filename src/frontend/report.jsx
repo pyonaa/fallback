@@ -24,6 +24,14 @@ const barBase = { height: '8px', borderRadius: 'radius.full' };
 const onTimeBar = { ...barBase, backgroundColor: 'color.background.success.bold' };
 const lateBar = { ...barBase, backgroundColor: 'color.background.danger.bold' };
 
+// The findings card: a brighter blue than the navy banner, with the same padding and corners
+const findingsCardStyle = xcss({
+  backgroundColor: 'color.background.brand.bold',
+  padding: 'space.200',
+  borderRadius: 'radius.xlarge', // about 12 px
+  '@media (min-width: 30rem)': { padding: 'space.300' },
+});
+
 // One finding: a white box with a thin grey edge. On a phone (below 480 px) it takes the full width.
 // On a wider screen each box is at least 40% wide, so two fit in a row but never three.
 const findingBox = xcss({
@@ -137,7 +145,7 @@ const FindingBox = ({ finding }) => {
 
 // What went wrong in the drill: a blue card with a white panel of boxes. Without findings there is no panel.
 const Findings = ({ findings }) => (
-  <Box xcss={bannerStyle}>
+  <Box xcss={findingsCardStyle}>
     <Stack space="space.200">
       <Stack space="space.050">
         <Heading as="h2" size="small" color="color.text.inverse">
