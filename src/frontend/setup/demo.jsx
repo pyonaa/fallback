@@ -65,7 +65,7 @@ export const DemoScreen = () => {
         <Button appearance="primary" onClick={load} isDisabled={working}>
           Load demo hospital
         </Button>
-        <Button appearance="danger" onClick={() => setIsConfirmOpen(true)} isDisabled={working}>
+        <Button onClick={() => setIsConfirmOpen(true)} isDisabled={working}>
           Reset
         </Button>
       </Inline>

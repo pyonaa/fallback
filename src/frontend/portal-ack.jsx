@@ -101,7 +101,7 @@ const bigInitialsBase = {
   borderRadius: 'radius.xlarge',
 };
 const bigInitials = xcss({ ...bigInitialsBase, backgroundColor: 'color.background.accent.red.subtlest' });
-// Blue before a planned downtime starts, because nothing is late yet
+// Blue while nothing is late yet: still waiting, or before a planned downtime starts
 const plannedInitials = xcss({ ...bigInitialsBase, backgroundColor: 'color.background.accent.blue.subtlest' });
 const smallInitials = xcss({
   width: '44px',
@@ -291,7 +291,8 @@ const HeaderCard = ({ activation, title, subtitle, lead }) => (
 
 // ----- Status tiles -----
 
-const StatusTile = ({ style, color, label, value, emptyText }) => (
+// emptyColor (optional) is the colour of emptyText. Without it, emptyText uses the label's colour.
+const StatusTile = ({ style, color, label, value, emptyText, emptyColor = color }) => (
   <Box xcss={style}>
     <Stack space="space.050">
       <Text weight="bold" color={color}>
@@ -309,7 +310,7 @@ const StatusTile = ({ style, color, label, value, emptyText }) => (
         </Heading>
       </Box>
       {emptyText && (
-        <Text size="small" color={color}>
+        <Text size="small" color={emptyColor}>
           {emptyText}
         </Text>
       )}
@@ -330,6 +331,7 @@ const StatusTiles = ({ myDepartments }) => {
         label="Overdue"
         value={String(overdue)}
         emptyText={overdue === 0 && 'Nobody overdue'}
+        emptyColor="color.text.subtle" // grey, because red is only for overdue
       />
       <StatusTile
         style={waitingTile}
@@ -445,7 +447,7 @@ const startsInLozenge = (activation) =>
 const FeaturedCard = ({ department, banner, result, onAcknowledge, onOpenProcedure }) => {
   const { name, status, role, coordinator, backup } = department;
   const isOverdue = status === 'overdue';
-  // Before a planned downtime starts nothing is late, so the card uses blue instead of red
+  // Nothing is ever overdue before a planned downtime starts
   const isPlanned = isScheduled(banner.activation);
 
   let lozenge = <Lozenge appearance="inprogress">{`${formatMinutes(banner.minutesLeft).toUpperCase()} LEFT`}</Lozenge>;
@@ -462,8 +464,8 @@ const FeaturedCard = ({ department, banner, result, onAcknowledge, onOpenProcedu
         <Inline space="space.200" alignBlock="start">
           <InitialsTile
             name={name}
-            style={isPlanned ? plannedInitials : bigInitials}
-            color={isPlanned ? 'color.text.accent.blue.bolder' : 'color.text.danger'}
+            style={isOverdue ? bigInitials : plannedInitials}
+            color={isOverdue ? 'color.text.danger' : 'color.text.accent.blue.bolder'}
             size="large"
           />
           <Box xcss={fillRest}>
@@ -779,6 +781,12 @@ const App = () => {
       <Stack alignInline="center">
         <Box xcss={contentStyle}>
           <Stack space="space.200">
+            {/* After a drill, so practice back-entry isn't mistaken for real. Inline keeps the badge as wide as its text. */}
+            {banner.activation.type === 'drill' && (
+              <Inline>
+                <StateBadge activation={banner.activation} />
+              </Inline>
+            )}
             {banner.recoveryTasks.map((task) => (
               <RecoveryCard key={task.id} task={task} activationId={banner.activation.id} onSaved={load} />
             ))}
@@ -835,11 +843,11 @@ const App = () => {
 
           {needsYou.length > 0 && (
             <Stack space="space.150">
-              {/* Before a planned downtime starts nothing is urgent yet, so the count is blue, not red */}
+              {/* The count is red only if one of these departments is overdue, otherwise blue */}
               <SectionHeading
                 title={isPlanned ? 'Get ready' : 'Needs you now'}
                 count={needsYou.length}
-                badgeAppearance={isPlanned ? 'primary' : 'important'}
+                badgeAppearance={needsYou.some((department) => department.status === 'overdue') ? 'important' : 'primary'}
               />
               {/* Two cards per row; "stretch" makes the two the same height */}
               {inPairs(needsYou).map((pair) => (

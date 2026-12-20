@@ -236,9 +236,12 @@ export const PastDrills = ({ onOpen }) => {
   return (
     <Box xcss={whiteCard}>
       <Stack space="space.150">
-        <Heading as="h2" size="small">
-          Past drills
-        </Heading>
+        <Inline space="space.100" alignBlock="center">
+          <Heading as="h2" size="small">
+            Past drills
+          </Heading>
+          <StateBadge isDrill />
+        </Inline>
         {drills.map((drill) => (
           <Inline key={drill.id} spread="space-between" alignBlock="center" space="space.100" shouldWrap>
             <Text as="span">{`${drill.systemNames} drill · ${drill.whenText}`}</Text>

@@ -444,7 +444,7 @@ const App = () => {
         await load();
       } else {
         // Something changed, so show the panel as it is now, with the reason above it
-        setNotice({ appearance: 'error', text: result.error });
+        setNotice({ appearance: result.isInformation ? 'information' : 'error', text: result.error });
         await load();
       }
     } catch (error) {
