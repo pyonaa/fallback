@@ -1,39 +1,248 @@
-# Forge Hello World
+# Fallback
 
-This project contains a Forge app written in JavaScript that displays `Hello World!` in a Jira global page.
+## 1. Fallback in a few lines
 
-See [developer.atlassian.com/platform/forge/](https://developer.atlassian.com/platform/forge) for documentation and tutorials explaining Forge.
+Fallback is a Forge app for Jira Service Management. It helps hospitals get through system downtime, from drill to recovery. It runs in Jira only.
 
-## Requirements
+When a hospital system goes down, each department has to switch to paper. Fallback helps the hospital to:
 
-See [Set up Forge](https://developer.atlassian.com/platform/forge/set-up-forge/) for instructions to get set up.
+- give each affected department its approved paper procedure
+- see which departments have acknowledged, which means they have switched to paper
+- ask a backup coordinator when a department is late
+- track recovery, when the paper forms are typed back into the system
+- practise all of this with drills, and see what to fix in a readiness report
 
-## Quick start
+Fallback never stores patient data. It stores only staff names and account IDs, work extensions, timestamps, counts and hospital setup.
 
-- Modify your app frontend by editing the `src/frontend/index.jsx` file.
+The sample procedures are made up. They are labelled "SAMPLE, NOT CLINICAL GUIDANCE".
 
-- Modify your app backend by editing the `src/resolvers/index.js` file to define resolver functions. See [Forge resolvers](https://developer.atlassian.com/platform/forge/runtime-reference/custom-ui-resolver/) for documentation on resolver functions.
+## 2. What you need
 
-- Build and deploy your app by running:
+- An Atlassian site where you are a site admin.
+- Jira Service Management on that site, with a service project that has the **Incident** work type.
+- Rovo turned on, for the Downtime Coach agent.
+- One portal-only customer account, to see the help center side. This is a person who can log in to the help center but has no Jira account. You can add one on the **Customers** page of your service project. Use an email address that has no Atlassian account yet.
+
+## 3. Install
+
+INSTALLATION LINK: to be added after the production deploy
+
+1. Open the installation link.
+2. Choose your site.
+3. Choose Jira.
+4. Approve the permissions.
+
+## 4. Load the demo hospital
+
+### Load the sample data
+
+1. In Jira, open **Jira admin settings**, then **Marketplace apps**.
+2. In the sidebar, choose **Fallback setup**.
+3. Open the **Demo** tab.
+4. Press **Load demo hospital**.
+5. Wait for the message "Sample hospital loaded: 3 systems, 6 departments and 6 procedures, plus the phone tree and settings."
+
+You are now the coordinator and backup for the sample departments, shown under sample names. ICU has no backup on purpose, so you can see how Fallback points out that gap.
+
+To start over later, press **Reset** on the same tab, then **Delete everything**. This deletes everything Fallback has saved on your site.
+
+### Give one department to your portal customer
+
+This lets your portal customer acknowledge for Ward 3B.
+
+1. Find the customer's account ID. While logged in as the site admin, open this address in your browser, with your own site name and the customer's email address:
+
+   `https://<your-site>.atlassian.net/rest/api/3/user/search?query=<customer-email>`
+
+2. Copy the value after `accountId`. For a portal-only customer it starts with `qm:`. Copy that part too.
+3. In **Fallback setup**, open the **Departments** tab.
+4. Find Ward 3B and press **Edit**.
+5. Clear the person in the **Coordinator** box. Fallback accepts a chosen person or a typed account ID, not both.
+6. Paste the account ID into **Coordinator's account ID**.
+7. Type a name into **Coordinator's display name**.
+8. Press **Save**.
+
+## 5. Try it in about 10 minutes
+
+Good to know before you start:
+
+- Each department has a deadline to acknowledge. The demo uses 10 minutes. You can change it in **Fallback setup** → **Settings** → **Acknowledgement deadline (minutes)**.
+- A check runs every 5 minutes. It asks the backup coordinator of each department that missed the deadline. So the backup can be asked up to about 5 minutes after the deadline.
+- The command board and the help center banner refresh by themselves every 30 seconds.
+
+### Run a drill
+
+1. In Jira, open the **Apps** menu and choose **Fallback**. The **Command board** opens.
+2. Press **Start drill**.
+3. Under **System**, choose Lab orders. You see the four departments the drill will reach.
+4. Press **Start drill**.
+
+The board now shows a DRILL badge. Emergency, ICU, Laboratory and Ward 3B are under **Waiting**.
+
+### Acknowledge a department on the board
+
+Imagine that Emergency phoned in to say they are on paper.
+
+1. On the Emergency card, press **View procedure** to see its paper procedure lower on the page.
+2. On the same card, press **Acknowledge**.
+
+Emergency moves to **Acknowledged**.
+
+### Acknowledge from the help center
+
+1. Open a private browser window, or use your phone.
+2. Go to `https://<your-site>.atlassian.net/servicedesk/customer/portals` and log in as your portal customer.
+3. The Fallback banner shows DRILL and "Lab orders is down". Ward 3B is under **Needs you now**.
+4. Press **Open procedure** to read the steps, then **Close**.
+5. Press **Acknowledge for Ward 3B**.
+
+Ward 3B moves to **On paper**. The command board shows it as acknowledged after its next refresh.
+
+### Ask Downtime Coach
+
+Use your own Jira account for this part, not the portal customer.
+
+1. In Jira, open **Chat** in the navigation bar. This is Rovo.
+2. Choose **Agents**, search for Downtime Coach, and select it.
+3. Ask: "Lab orders is down. What do we do in ICU?" It answers with the approved procedure, starting with the sample label.
+4. Ask: "What's still outstanding?" It lists the departments that haven't acknowledged.
+5. Type: "Acknowledge for Laboratory". Confirm when it asks.
+
+Leave ICU waiting, so the report has something to show.
+
+To see a late department, leave Laboratory waiting too, and wait until the deadline passes. Both move to **Overdue · call now**. After the next 5-minute check, Laboratory shows "Backup asked". ICU shows "No backup".
+
+### End the drill
+
+1. On the command board, press **End drill**.
+2. In the pop-up, press **End drill** again.
+
+The readiness report opens by itself. Practice recovery starts at the same time.
+
+### Log back-entry
+
+Back-entry means typing the paper forms back into the system. Fallback stores only the counts.
+
+1. Press **Back to command board**.
+2. Next to a department, press **Update**.
+3. Enter 32 in **Forms entered** and 40 in **Total forms**, then press **Save**. The board shows "32 of 40 forms entered".
+4. Press **Update** again, enter 40 and 40, and press **Save**. The department is done.
+5. Finish the other departments the same way. Your portal customer can also do it for Ward 3B in the help center.
+
+When every department is done, the drill closes and the board shows "No active downtime".
+
+### Open the readiness report and its findings
+
+1. On the command board, find **Past drills** and press **Open report**. While back-entry is still going on, press **Open readiness report** at the top instead.
+2. Look at the four numbers: **Overdue departments**, **Coverage**, **Median response** and **Recovery time**.
+3. Look at the findings below them. They say what to fix before the next drill.
+
+If you acknowledged every department except ICU before the deadline, you see three findings:
+
+- NEVER ACKNOWLEDGED: ICU didn't acknowledge before the drill ended.
+- NO BACKUP: ICU has no backup coordinator.
+- OUTDATED PROCEDURE: Laboratory's procedure is past its review date.
+
+If you run a second Lab orders drill, its report compares the two.
+
+## 6. A real downtime
+
+Use a test incident for this. Don't type any patient details.
+
+1. In your service project, create a work item with the type **Incident**.
+2. In **Affected services**, choose the service that is down. If your site has no services, or your plan doesn't include them, leave it empty. The next steps still work.
+3. Open the incident and find the **Fallback** panel. If the panel isn't on the incident at all, open it from the app icons under the incident's title. If the Fallback panel only shows on some incidents, open the panel's ⋯ menu and choose **Show for all work items**. Only Jira admins see this option.
+4. The first time, Fallback doesn't know which system your service belongs to. Under **Which system is down?**, choose Lab orders.
+5. If you chose one service, keep **Remember this service for Lab orders** ticked.
+6. Press **Activate**.
+
+The panel now shows LIVE and the status of each department.
+
+- Departments acknowledge in the same ways as in the drill.
+- If a department no longer needs paper, press **Stand down** next to it. **Activate again** brings it back.
+- If departments miss the deadline, the 5-minute check adds an internal comment to the incident. It asks their backup coordinators to acknowledge.
+- **Open command board** takes you to the full board.
+
+To finish:
+
+1. Resolve the incident. Recovery starts by itself, but Jira can take a few minutes to tell Fallback.
+2. Log back-entry on the command board, like in the drill. The downtime closes when every department is done.
+
+If Fallback remembered your service, the next incident with that service starts its downtime by itself, usually within a few minutes. To start it straight away, press **Activate now** on the panel.
+
+## 7. Close the Gaps improvement plan
+
+IMPROVEMENT PLAN STEPS: to be added if task #54 is merged
+
+## 8. Troubleshooting
+
+**The portal customer's invite email doesn't arrive**
+
+Set a password for them yourself:
+
+1. Go to `admin.atlassian.com`.
+2. Open **Apps** → **Sites** → your site → **Jira Service Management** → **Portal-only customers**. On some sites, **Jira Service Management** is called **Service Collection** here.
+3. Next to the customer, open the **More actions** menu and choose **Change password**.
+
+**The help center shows no Fallback banner, or no Acknowledge button**
+
+- The banner only shows while a downtime or drill is running.
+- The button only shows for the department's coordinator or backup. Check that you saved the customer's account ID for Ward 3B, including `qm:` (see section 4).
+
+**The incident panel doesn't show**
+
+- If the panel isn't on the incident at all, open it from the app icons under the incident's title.
+- If the Fallback panel only shows on some incidents, open the panel's ⋯ menu and choose **Show for all work items**. You need to be a Jira admin.
+- Check the work type. Fallback only works with types named "Incident" or "[System] Incident". Renamed or translated types don't work.
+
+**Downtime Coach doesn't appear in Rovo**
+
+- Check that Rovo is turned on for the site where you installed Fallback.
+- In **Chat**, choose **Agents** and search for "Downtime Coach" by name.
+- Log in with a Jira account. Portal-only customers can't use it.
+
+**Nothing happens at the deadline**
+
+- The board marks late departments as overdue at its next refresh, within about 30 seconds.
+- The backup is asked by a check that runs every 5 minutes. Until then, the board shows "Backup not asked yet". Wait a few minutes.
+- A drill never adds a comment to an incident. Only a real downtime does.
+
+**Start drill is turned off**
+
+Only one downtime or drill can run at a time. Finish the back-entry for every department first.
+
+**The times look wrong**
+
+Fallback shows times in the hospital's time zone. The demo uses Asia/Manila. You can change it in **Fallback setup** → **Settings** → **Time zone**.
+
+## 9. Data and privacy
+
+Fallback never stores patient data. This is what it stores:
+
+- **Hospital setup:** systems, departments, approved procedures, deadlines, other settings, and which department follows which procedure when a system is down.
+- **Staff:** names, account IDs and work extensions of coordinators and backups, the improvement owner's name and account ID, and the phone tree (names, roles and work extensions). Never personal phone numbers.
+- **Downtimes and drills:** which systems were down, when each one started and ended, who acknowledged, when and how, and who stood a department down or scheduled a planned downtime.
+- **Recovery:** the number of forms entered, the total number of forms, and when each department finished.
+- **Findings:** what went wrong in each drill, as one short line each.
+
+Please don't type patient details into any text box.
+
+Fallback runs on Forge, Atlassian's own app platform, and keeps its data in Forge storage. It sends nothing to outside services.
+
+Fallback is free to run. It uses no paid services.
+
+## 10. For developers
+
+You need the Forge CLI, Atlassian's command line tool for building apps. Replace `<your-env>` with your own development environment.
+
+Run `forge register` first to create your own app ID, because the manifest has the team's app ID.
+
 ```
-forge deploy
+forge deploy -e <your-env>
+forge install -e <your-env>
 ```
 
-- Install your app in an Atlassian site by running:
-```
-forge install
-```
+- `forge deploy` uploads the app.
+- `forge install` installs it on your site.
 
-- Develop your app by running `forge tunnel` to proxy invocations locally:
-```
-forge tunnel
-```
-
-### Notes
-- Use the `forge deploy` command when you want to persist code changes.
-- Use the `forge install` command when you want to install the app on a new site.
-- Once the app is installed on a site, the site picks up the new app changes you deploy without needing to rerun the install command.
-
-## Support
-
-See [Get help](https://developer.atlassian.com/platform/forge/get-help/) for how to get help and provide feedback.
+The technical design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
