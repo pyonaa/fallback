@@ -15,6 +15,10 @@ const tileRowStyle = xcss({
   '@media (min-width: 30rem)': { width: '0', minWidth: '384px' }, // three 120 px tiles plus the two spaces between
 });
 
+// Holds one tile. Each holder needs at least 100 px, so on a phone the tiles move onto
+// a second line instead of getting squeezed. On a wide screen the three still fit in one row.
+const tileSlotStyle = xcss({ flexGrow: 1, minWidth: '100px' });
+
 // Every tab's cards sit in this: the full width of the page, with a gap under the tab row.
 // "100%" is needed because the tab's panel doesn't stretch what's inside it.
 const tabAreaStyle = xcss({ width: '100%', paddingBlockStart: 'space.200' });
@@ -22,6 +26,7 @@ const tabAreaStyle = xcss({ width: '100%', paddingBlockStart: 'space.200' });
 // Less padding on a phone (below 480 px), so the cards get more room
 const listCardStyle = xcss({
   width: '100%',
+  overflowX: 'auto', // a table wider than the card scrolls sideways inside it, e.g. on a phone
   backgroundColor: 'elevation.surface',
   borderStyle: 'solid',
   borderWidth: 'border.width', // 1 px
@@ -57,6 +62,14 @@ const formColumn = xcss({
 // A count, or "–" while it loads or when it couldn't be read
 const showCount = (count) => (count === null || count === undefined ? '–' : String(count));
 
+// The holder for one tile. The tiles have no width of their own and fill a row,
+// so the Inline inside gives the tile a row to fill.
+const TileSlot = ({ children }) => (
+  <Box xcss={tileSlotStyle}>
+    <Inline>{children}</Inline>
+  </Box>
+);
+
 // Navy banner: the headline on the left and three number tiles on the right.
 // counts is { systems, departments, procedures }, or null when they aren't known.
 export const SetupBanner = ({ counts }) => (
@@ -66,11 +79,17 @@ export const SetupBanner = ({ counts }) => (
         Set this up once, before the first drill.
       </Heading>
       <Box xcss={tileRowStyle}>
-        {/* "stretch" makes the tiles the same height */}
-        <Inline space="space.150" alignBlock="stretch">
-          <WhiteTile label="Systems" color="color.text.accent.blue.bolder" count={showCount(counts?.systems)} />
-          <BlueTile label="Departments" value={showCount(counts?.departments)} />
-          <BlueTile label="Procedures" value={showCount(counts?.procedures)} />
+        {/* shouldWrap lets the tiles move onto a second line when there isn't room */}
+        <Inline space="space.150" alignBlock="stretch" shouldWrap>
+          <TileSlot>
+            <WhiteTile label="Systems" color="color.text.accent.blue.bolder" count={showCount(counts?.systems)} />
+          </TileSlot>
+          <TileSlot>
+            <BlueTile label="Departments" value={showCount(counts?.departments)} />
+          </TileSlot>
+          <TileSlot>
+            <BlueTile label="Procedures" value={showCount(counts?.procedures)} />
+          </TileSlot>
         </Inline>
       </Box>
     </Inline>

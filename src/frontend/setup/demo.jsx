@@ -75,7 +75,8 @@ export const DemoScreen = ({ onSaved }) => {
           </Text>
         </SectionMessage>
 
-        <Inline space="space.100">
+        {/* shouldWrap puts Reset on a second line when there isn't room, e.g. on a phone */}
+        <Inline space="space.100" shouldWrap>
           <Button appearance="primary" onClick={load} isDisabled={working}>
             Load demo hospital
           </Button>
