@@ -195,6 +195,8 @@ You need permission to create, assign and link work items in that project.
 
 Fallback creates one "After-action review" task with the drill's numbers, timeline and findings, plus one task per finding. Each finding task names the department's coordinator and is linked to the review. All of them are assigned to the improvement owner. The report then shows "Improvement plan created", and each finding shows its task key. Press **Open review task**, or a task key, to open it in Jira. If something fails, press **Try again**: it creates only what's still missing.
 
+At the next drill of the same system, its readiness report shows how many of those tasks are Done, for example "3 of 5 gaps fixed".
+
 ## 8. Troubleshooting
 
 **The portal customer's invite email doesn't arrive**

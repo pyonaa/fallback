@@ -125,7 +125,11 @@ A department mapped to more than one affected system gets one acknowledgement pe
    - Known limit: if Jira creates a task but saving its key fails, Try again creates that task a second time.
    - Known limit: an improvement project whose issue type has required fields other than summary, description and assignee makes Jira refuse the tasks. The error shows Jira's message.
    - Known limit: Jira sites without the "Relates" link type, or with issue linking turned off, can't link the tasks.
-3. At the next drill, look up those task keys and show the trend ("3 of 4 gaps fixed").
+3. From the second drill of the same system or systems, the readiness report shows "Gaps from the last drill". It reads the last drill's saved findings (`readFindings`, which only reads), keeps those with a `jiraTaskKey`, and looks up each task live with `GET /rest/api/3/issue/{key}?fields=status` and `.asUser()`. A task is fixed when its status category is Done. Nothing is saved. There is no card when there is no last drill, no saved findings or no tasks. A task Jira can't return shows CAN'T CHECK and counts as not fixed. If none can be read, the card says "Couldn't check the tasks from the <date> drill. They may be deleted or hidden from you, or Jira may not be answering." (Built in task #55, in src/resolvers/report.js.)
+   - Known limit: Jira returns the same error for a deleted task and one the viewer can't see, so a viewer without access to the improvement project sees CAN'T CHECK on every task.
+   - Known limit: a department with outdated procedures for two systems shows two identical rows.
+   - Known limit: if the last drill's plan stopped part-way, only the tasks that were created count.
+   - Known limit: a repeated finding counts as fixed if its task is Done.
 - Known limit: only the current procedure is saved, not its history, so OUTDATED PROCEDURE uses the procedure in setup when the report first opens.
 - Known limit: the backup coordinator, review period and department name also come from setup when the report first opens, so opening an older drill's report for the first time judges it by today's setup.
 - Known limit: saved findings don't change, but the rest of the report is worked out each time, so the two can differ after a setup change.
