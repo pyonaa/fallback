@@ -218,7 +218,10 @@ export const PrintablePack = ({ onBack }) => {
       <Stack space="space.100">
         <PackHeader onBack={onBack} />
         <Text color="color.text.subtle">{`Prepared ${pack.preparedText}`}</Text>
-        <Text>Print with your browser: Ctrl+P (Cmd+P on Mac)</Text>
+        <Text>
+          To print (Chrome or Edge): select from the title down to the last step, press Ctrl+P (Cmd+P on Mac), open
+          More settings and tick Selection only. Printing without a selection shows only the first screen.
+        </Text>
       </Stack>
       <PhoneTree phoneTree={pack.phoneTree} />
       <Procedures departments={pack.departments} />
