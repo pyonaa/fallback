@@ -193,7 +193,7 @@ You need permission to create, assign and link work items in that project.
 1. Open the drill's readiness report (see "Open the readiness report and its findings").
 2. Under the findings, press **Create improvement plan**. The line under the button says what it will create.
 
-Fallback creates one "After-action review" task with the drill's numbers, timeline and findings, plus one task per finding. Each finding task names the department's coordinator and is linked to the review. All of them are assigned to the improvement owner. The report then shows "Improvement plan created", and each finding shows its task key. Press **Open review task**, or a task key, to open it in Jira. If something fails, press the button again: it creates only what's still missing.
+Fallback creates one "After-action review" task with the drill's numbers, timeline and findings, plus one task per finding. Each finding task names the department's coordinator and is linked to the review. All of them are assigned to the improvement owner. The report then shows "Improvement plan created", and each finding shows its task key. Press **Open review task**, or a task key, to open it in Jira. If something fails, press **Try again**: it creates only what's still missing.
 
 ## 8. Troubleshooting
 
