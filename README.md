@@ -145,6 +145,12 @@ If you acknowledged every department except ICU before the deadline, you see thr
 
 If you run a second Lab orders drill, its report compares the two.
 
+### Print the offline pack
+
+The offline pack is for when nothing digital works. Press **Printable pack** at the top of the command board. It shows the phone tree and every saved procedure, grouped by department. Print it before a downtime.
+
+To print it in Chrome or Edge, select from the title down to the last step. Press Ctrl+P (Cmd+P on Mac), open **More settings** and tick **Selection only**. If you print without a selection, you get only the first screen.
+
 ## 6. A real downtime
 
 Use a test incident for this. Don't type any patient details.

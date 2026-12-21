@@ -9,6 +9,7 @@ import {
   getActivation,
   getDepartment,
   getMapping,
+  getPhoneTree,
   getProcedure,
   getRecoveryTask,
   getSettings,
@@ -17,6 +18,7 @@ import {
   listActivations,
   listDepartments,
   listMappings,
+  listProcedures,
   listSystems,
   saveAcknowledgement,
   saveActivation,
@@ -957,6 +959,62 @@ resolver.define('endDrill', async ({ payload }) => {
   if (activation.status !== 'active') return { ok: true }; // already ended, e.g. by another admin
   await startRecovery(activation);
   return { ok: true };
+});
+
+// ----- Printable offline pack (task #33) -----
+
+// Everything the printable pack shows: the phone tree in calling order, and every saved procedure
+// (mapped to a system or not), grouped by department. Anyone who can open the command board may see it,
+// like getCommandBoard. Only names, roles, work extensions and procedures are sent, never account IDs.
+resolver.define('getPrintablePack', async () => {
+  // Same defaults as the Settings tab when nothing is saved yet
+  const { timeZone } = (await getSettings()) ?? demoHospital.settings;
+  const [phoneTree, procedures, departments, systems] = await Promise.all([
+    getPhoneTree(),
+    listProcedures(),
+    listDepartments(),
+    listSystems(),
+  ]);
+
+  // A department or system deleted from setup shows its ID as its name, like on the board
+  const nameOf = (records, id) => records.find((record) => record.id === id)?.name ?? id;
+
+  // Each department's procedures, under its ID
+  const byDepartment = {};
+  procedures.forEach((procedure) => {
+    const systemName = nameOf(systems, procedure.systemId);
+    byDepartment[procedure.departmentId] ??= [];
+    byDepartment[procedure.departmentId].push({
+      systemId: procedure.systemId,
+      systemName,
+      title: procedure.title || systemName,
+      version: procedure.version,
+      approvedBy: procedure.approvedBy,
+      approvedOn: procedure.approvedOn,
+      label: procedure.label,
+      steps: procedure.steps,
+    });
+  });
+
+  // "21 Dec 2026, 14:05 (Asia/Manila)": when the pack was loaded, on the hospital's clock
+  const now = new Date().toISOString();
+  const day = new Date(now).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone });
+
+  return {
+    preparedText: `${day}, ${formatClockTime(now, timeZone)} (${timeZone})`,
+    // Nothing saved yet means an empty list
+    phoneTree: (phoneTree ?? [])
+      .map(({ order, name, role, extension }) => ({ order, name, role, extension }))
+      .sort((a, b) => a.order - b.order),
+    // Departments A to Z, and each department's procedures by system name
+    departments: Object.entries(byDepartment)
+      .map(([departmentId, departmentProcedures]) => ({
+        id: departmentId,
+        name: nameOf(departments, departmentId),
+        procedures: departmentProcedures.sort((a, b) => a.systemName.localeCompare(b.systemName)),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  };
 });
 
 export const handler = resolver.getDefinitions();
