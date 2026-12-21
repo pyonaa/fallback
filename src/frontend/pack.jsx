@@ -5,7 +5,20 @@
 // It loads once when it opens, with no automatic refresh.
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Box, Button, DynamicTable, Heading, Inline, SectionMessage, Spinner, Stack, Text, xcss } from '@forge/react';
+import {
+  Box,
+  Button,
+  DynamicTable,
+  Heading,
+  Inline,
+  List,
+  ListItem,
+  SectionMessage,
+  Spinner,
+  Stack,
+  Text,
+  xcss,
+} from '@forge/react';
 import { invoke } from '@forge/bridge';
 
 // ----- Styles -----
@@ -17,6 +30,27 @@ const pageStyle = xcss({
   '@media (min-width: 30rem)': { padding: 'space.300' },
 });
 const contentStyle = xcss({ width: '100%', maxWidth: '1280px' });
+
+// One department: a white box with a thin grey edge. No coloured background, because browsers
+// usually leave background colours out when printing.
+const departmentBox = xcss({
+  backgroundColor: 'elevation.surface',
+  borderStyle: 'solid',
+  borderWidth: 'border.width',
+  borderColor: 'color.border',
+  borderRadius: 'radius.large',
+  padding: 'space.200',
+});
+
+// ----- Small pieces -----
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+// "2026-09-15" becomes "15 Sep 2026", like on the command board. Anything else is shown as saved.
+const formatDate = (isoDate) => {
+  const [year, month, day] = String(isoDate).split('-');
+  const monthName = MONTHS[Number(month) - 1];
+  return monthName && day ? `${Number(day)} ${monthName} ${year}` : isoDate;
+};
 
 // ----- Page and header -----
 
@@ -77,6 +111,63 @@ const PhoneTree = ({ phoneTree }) => {
   );
 };
 
+// ----- Procedures -----
+
+// "For Lab orders · v3 · approved 15 Sep 2026 by Downtime Planning Committee", like the portal.
+// Any empty part is left out. The version is shown as saved, because it already includes the "v".
+const detailsLine = (procedure) => {
+  const approved = [procedure.approvedOn && formatDate(procedure.approvedOn), procedure.approvedBy && `by ${procedure.approvedBy}`]
+    .filter(Boolean)
+    .join(' ');
+  return [procedure.systemName && `For ${procedure.systemName}`, procedure.version, approved && `approved ${approved}`]
+    .filter(Boolean)
+    .join(' · ');
+};
+
+// One procedure: its title, the grey details line, the label (such as "SAMPLE, NOT CLINICAL GUIDANCE")
+// in bold text, then the steps in order. Bold text, not a Lozenge, so the label still shows on paper.
+const Procedure = ({ procedure }) => {
+  const details = detailsLine(procedure);
+  return (
+    <Stack space="space.100">
+      <Heading as="h4" size="small">
+        {procedure.title}
+      </Heading>
+      {details && <Text color="color.text.subtle">{details}</Text>}
+      {procedure.label && <Text weight="bold">{procedure.label}</Text>}
+      <List type="ordered">
+        {(procedure.steps ?? []).map((step, index) => (
+          <ListItem key={index}>{step}</ListItem>
+        ))}
+      </List>
+    </Stack>
+  );
+};
+
+// Every saved procedure, one box per department, in the order the backend sends them (A to Z)
+const Procedures = ({ departments }) => (
+  <Stack space="space.150">
+    <Heading as="h2" size="medium">
+      Procedures
+    </Heading>
+    {departments.length === 0 && (
+      <Text>No approved procedures yet. A Jira admin adds them in Fallback setup → Procedures.</Text>
+    )}
+    {departments.map((department) => (
+      <Box key={department.id} xcss={departmentBox}>
+        <Stack space="space.200">
+          <Heading as="h3" size="medium">
+            {department.name}
+          </Heading>
+          {department.procedures.map((procedure) => (
+            <Procedure key={procedure.systemId} procedure={procedure} />
+          ))}
+        </Stack>
+      </Box>
+    ))}
+  </Stack>
+);
+
 // ----- The pack -----
 
 // onBack returns to the command board
@@ -130,6 +221,7 @@ export const PrintablePack = ({ onBack }) => {
         <Text>Print with your browser: Ctrl+P (Cmd+P on Mac)</Text>
       </Stack>
       <PhoneTree phoneTree={pack.phoneTree} />
+      <Procedures departments={pack.departments} />
     </PackPage>
   );
 };
