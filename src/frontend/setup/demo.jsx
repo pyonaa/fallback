@@ -16,8 +16,10 @@ import {
   Text,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
+import { ListCard } from './parts';
 
-export const DemoScreen = () => {
+// onSaved updates the counts in the page's banner
+export const DemoScreen = ({ onSaved }) => {
   const [working, setWorking] = useState(false); // true while loading or resetting
   const [isConfirmOpen, setIsConfirmOpen] = useState(false); // the "Are you sure?" box
   const [message, setMessage] = useState(null);
@@ -33,7 +35,10 @@ export const DemoScreen = () => {
     try {
       const result = await invoke(action);
       if (result.error) setError(result.error); // e.g. something is already saved
-      else setMessage(describe(result));
+      else {
+        setMessage(describe(result));
+        onSaved();
+      }
     } catch (err) {
       console.error(`${action} didn't work:`, err);
       setError(failedText);
@@ -60,54 +65,57 @@ export const DemoScreen = () => {
   };
 
   return (
-    <Stack space="space.200">
-      <SectionMessage title="SAMPLE, NOT CLINICAL GUIDANCE">
-        <Text>
-          This loads a made-up hospital for trying out Fallback. You become the coordinator and
-          backup for its departments, shown under sample names.
-        </Text>
-      </SectionMessage>
-
-      <Inline space="space.100">
-        <Button appearance="primary" onClick={load} isDisabled={working}>
-          Load demo hospital
-        </Button>
-        <Button onClick={() => setIsConfirmOpen(true)} isDisabled={working}>
-          Reset
-        </Button>
-      </Inline>
-
-      {working && <Text>Working...</Text>}
-      {message && (
-        <SectionMessage appearance="success">
-          <Text>{message}</Text>
+    // Everything in one white card. The "Are you sure?" box still opens on top of the page.
+    <ListCard>
+      <Stack space="space.200">
+        <SectionMessage title="SAMPLE, NOT CLINICAL GUIDANCE">
+          <Text>
+            This loads a made-up hospital for trying out Fallback. You become the coordinator and
+            backup for its departments, shown under sample names.
+          </Text>
         </SectionMessage>
-      )}
-      {error && <ErrorMessage>{error}</ErrorMessage>}
 
-      <ModalTransition>
-        {isConfirmOpen && (
-          <Modal onClose={() => setIsConfirmOpen(false)}>
-            <ModalHeader>
-              <ModalTitle>Delete everything in Fallback?</ModalTitle>
-            </ModalHeader>
-            <ModalBody>
-              <Text>
-                This deletes everything Fallback has saved on this site, including setup typed in by
-                hand and any downtime in progress. It can't be undone.
-              </Text>
-            </ModalBody>
-            <ModalFooter>
-              <Button appearance="subtle" onClick={() => setIsConfirmOpen(false)}>
-                Cancel
-              </Button>
-              <Button appearance="danger" onClick={reset}>
-                Delete everything
-              </Button>
-            </ModalFooter>
-          </Modal>
+        <Inline space="space.100">
+          <Button appearance="primary" onClick={load} isDisabled={working}>
+            Load demo hospital
+          </Button>
+          <Button onClick={() => setIsConfirmOpen(true)} isDisabled={working}>
+            Reset
+          </Button>
+        </Inline>
+
+        {working && <Text>Working...</Text>}
+        {message && (
+          <SectionMessage appearance="success">
+            <Text>{message}</Text>
+          </SectionMessage>
         )}
-      </ModalTransition>
-    </Stack>
+        {error && <ErrorMessage>{error}</ErrorMessage>}
+
+        <ModalTransition>
+          {isConfirmOpen && (
+            <Modal onClose={() => setIsConfirmOpen(false)}>
+              <ModalHeader>
+                <ModalTitle>Delete everything in Fallback?</ModalTitle>
+              </ModalHeader>
+              <ModalBody>
+                <Text>
+                  This deletes everything Fallback has saved on this site, including setup typed in by
+                  hand and any downtime in progress. It can't be undone.
+                </Text>
+              </ModalBody>
+              <ModalFooter>
+                <Button appearance="subtle" onClick={() => setIsConfirmOpen(false)}>
+                  Cancel
+                </Button>
+                <Button appearance="danger" onClick={reset}>
+                  Delete everything
+                </Button>
+              </ModalFooter>
+            </Modal>
+          )}
+        </ModalTransition>
+      </Stack>
+    </ListCard>
   );
 };

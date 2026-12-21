@@ -3,7 +3,6 @@
 
 import React, { useEffect, useState } from 'react';
 import ForgeReconciler, {
-  Heading,
   SectionMessage,
   Tab,
   TabList,
@@ -19,11 +18,43 @@ import { MappingScreen } from './mapping';
 import { SettingsScreen } from './settings';
 import { PhoneTreeScreen } from './phonetree';
 import { DemoScreen } from './demo';
+import { SetupBanner } from './parts';
 
 const App = () => {
   const [isAdmin, setIsAdmin] = useState(null); // null means "still checking"
   const [error, setError] = useState(null);
   const [openTab, setOpenTab] = useState(0); // the number of the open tab, starting at 0
+  const [counts, setCounts] = useState(null); // the banner's numbers; null shows "–"
+
+  // Counts the saved systems, departments and procedures for the banner.
+  // If that fails, the tiles show "–" and no message: the open tab shows its own errors.
+  const loadCounts = async () => {
+    try {
+      const results = await Promise.all([
+        invoke('listSystems'),
+        invoke('listDepartments'),
+        invoke('listProcedures'),
+      ]);
+      if (results.some((result) => result.error)) {
+        setCounts(null);
+        return;
+      }
+      const [systemResult, departmentResult, procedureResult] = results;
+      setCounts({
+        systems: systemResult.systems.length,
+        departments: departmentResult.departments.length,
+        procedures: procedureResult.procedures.length,
+      });
+    } catch (err) {
+      console.error("Couldn't count the setup records:", err);
+      setCounts(null);
+    }
+  };
+
+  // Counts again each time another tab is opened. Screens also call loadCounts after a save.
+  useEffect(() => {
+    if (isAdmin) loadCounts();
+  }, [isAdmin, openTab]);
 
   useEffect(() => {
     // "invoke" calls the backend function with that name, in src/resolvers/setup.js
@@ -37,7 +68,7 @@ const App = () => {
 
   return (
     <>
-      <Heading as="h1">Fallback setup</Heading>
+      <SetupBanner counts={counts} />
       {error && (
         <SectionMessage appearance="error" title="Something went wrong">
           <Text>{error}</Text>
@@ -57,13 +88,13 @@ const App = () => {
           </TabList>
           {/* Only the open tab's screen is shown. Each time a tab is opened its screen
               starts fresh and loads its data again, so changes made on other tabs show up. */}
-          <TabPanel>{openTab === 0 && <SystemsScreen />}</TabPanel>
-          <TabPanel>{openTab === 1 && <DepartmentsScreen />}</TabPanel>
-          <TabPanel>{openTab === 2 && <ProceduresScreen />}</TabPanel>
+          <TabPanel>{openTab === 0 && <SystemsScreen onSaved={loadCounts} />}</TabPanel>
+          <TabPanel>{openTab === 1 && <DepartmentsScreen onSaved={loadCounts} />}</TabPanel>
+          <TabPanel>{openTab === 2 && <ProceduresScreen onSaved={loadCounts} />}</TabPanel>
           <TabPanel>{openTab === 3 && <MappingScreen />}</TabPanel>
           <TabPanel>{openTab === 4 && <SettingsScreen />}</TabPanel>
           <TabPanel>{openTab === 5 && <PhoneTreeScreen />}</TabPanel>
-          <TabPanel>{openTab === 6 && <DemoScreen />}</TabPanel>
+          <TabPanel>{openTab === 6 && <DemoScreen onSaved={loadCounts} />}</TabPanel>
         </Tabs>
       )}
       {isAdmin === false && (

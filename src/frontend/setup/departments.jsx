@@ -16,6 +16,7 @@ import {
   UserPicker,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
+import { StackedCards } from './parts';
 
 // One person in the form. accountId and name come from the user picker.
 // typedAccountId and typedName are typed by hand, for portal-only customers the picker
@@ -52,7 +53,8 @@ const toPersonForm = (person) => {
   return { ...emptyPerson, accountId: person.accountId ?? '', name: person.name ?? '', extension };
 };
 
-export const DepartmentsScreen = () => {
+// onSaved updates the counts in the page's banner
+export const DepartmentsScreen = ({ onSaved }) => {
   const [departments, setDepartments] = useState(null); // null means "still loading"
   const [form, setForm] = useState(emptyForm);
   // The user pickers can't be changed from code once shown. Changing this number
@@ -100,6 +102,7 @@ export const DepartmentsScreen = () => {
         setError(result.error); // e.g. an empty name or no coordinator: nothing was saved
       } else {
         showForm(emptyForm);
+        onSaved();
         await loadDepartments();
       }
     } catch (err) {
@@ -165,38 +168,42 @@ export const DepartmentsScreen = () => {
   }));
 
   return (
-    <Stack space="space.200">
-      <DynamicTable
-        head={head}
-        rows={rows}
-        isLoading={departments === null && !error}
-        // Still null here means the list couldn't be loaded, so it may not really be empty
-        emptyView={
-          <Text>{departments === null ? "Couldn't load the departments. Reload the page to try again." : 'No departments yet.'}</Text>
-        }
-      />
-
-      <Stack space="space.100" key={formVersion}>
-        <Heading as="h3">{form.id ? 'Edit department' : 'Add a department'}</Heading>
-        <Label labelFor="department-name">Name</Label>
-        <Textfield
-          id="department-name"
-          value={form.name}
-          onChange={(event) => setForm({ ...form, name: event.target.value })}
+    // The table full width in a white card, and the form under it in a pale blue card
+    <StackedCards
+      list={
+        <DynamicTable
+          head={head}
+          rows={rows}
+          isLoading={departments === null && !error}
+          // Still null here means the list couldn't be loaded, so it may not really be empty
+          emptyView={
+            <Text>{departments === null ? "Couldn't load the departments. Reload the page to try again." : 'No departments yet.'}</Text>
+          }
         />
+      }
+      form={
+        <Stack space="space.100" key={formVersion}>
+          <Heading as="h3">{form.id ? 'Edit department' : 'Add a department'}</Heading>
+          <Label labelFor="department-name">Name</Label>
+          <Textfield
+            id="department-name"
+            value={form.name}
+            onChange={(event) => setForm({ ...form, name: event.target.value })}
+          />
 
-        {personFields('coordinator', 'Coordinator', true)}
-        {personFields('backup', 'Backup coordinator', false)}
-        <HelperMessage>Work extensions or desk phones only, never personal numbers.</HelperMessage>
+          {personFields('coordinator', 'Coordinator', true)}
+          {personFields('backup', 'Backup coordinator', false)}
+          <HelperMessage>Work extensions or desk phones only, never personal numbers.</HelperMessage>
 
-        {error && <ErrorMessage>{error}</ErrorMessage>}
-        <Inline space="space.100">
-          <Button appearance="primary" onClick={save} isDisabled={saving}>
-            Save
-          </Button>
-          {form.id && <Button onClick={() => showForm(emptyForm)}>Cancel</Button>}
-        </Inline>
-      </Stack>
-    </Stack>
+          {error && <ErrorMessage>{error}</ErrorMessage>}
+          <Inline space="space.100">
+            <Button appearance="primary" onClick={save} isDisabled={saving}>
+              Save
+            </Button>
+            {form.id && <Button onClick={() => showForm(emptyForm)}>Cancel</Button>}
+          </Inline>
+        </Stack>
+      }
+    />
   );
 };
