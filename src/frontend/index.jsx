@@ -47,6 +47,7 @@ import {
   whiteCard,
 } from './board-parts';
 import { PastDrills, ReadinessReport } from './report';
+import { PrintablePack } from './pack';
 
 // ----- Styles -----
 // xcss describes how a Box looks. Colours and spacing are Atlassian tokens (named design values).
@@ -220,6 +221,7 @@ const Header = ({
   onStartDrill,
   onEndDrill,
   onOpenReport,
+  onOpenPack,
 }) => (
   <Inline spread="space-between" alignBlock="center" space="space.150" shouldWrap>
     <Inline space="space.150" alignBlock="center">
@@ -262,6 +264,8 @@ const Header = ({
           {`Open incident ${activation.incidentKey}`}
         </Button>
       )}
+      {/* Shows in every state, for everyone, so the pack can be printed before, during and after a downtime */}
+      <Button onClick={onOpenPack}>Printable pack</Button>
     </Inline>
   </Inline>
 );
@@ -1425,6 +1429,7 @@ const App = () => {
   const [cancelPlan, setCancelPlan] = useState(null); // the planned downtime whose Cancel dialog is open
   const [viewingPlanId, setViewingPlanId] = useState(null); // the planned downtime opened with View, or null
   const [viewingReportId, setViewingReportId] = useState(null); // the drill whose readiness report is open, or null
+  const [isPackOpen, setIsPackOpen] = useState(false); // the printable offline pack (task #33)
   const [isStartDrillOpen, setIsStartDrillOpen] = useState(false); // the Start drill pop-up
   const [isEndDrillOpen, setIsEndDrillOpen] = useState(false); // the End drill dialog
   // Counts the loads, so an older answer that arrives after a newer one is ignored.
@@ -1460,14 +1465,14 @@ const App = () => {
   }, [viewingPlanId]);
 
   // Runs again when a planned downtime is opened or closed, so its board loads straight away.
-  // Pauses while a readiness report is open, and loads the board again on return.
+  // Pauses while a readiness report or the printable pack is open, and loads the board again on return.
   useEffect(() => {
-    if (viewingReportId) return undefined;
+    if (viewingReportId || isPackOpen) return undefined;
     load();
     // Keeps refreshing after a failed load too, so the board comes back by itself
     const timer = setInterval(load, 30 * 1000); // every 30 seconds
     return () => clearInterval(timer); // stop refreshing when the page closes
-  }, [load, viewingReportId]);
+  }, [load, viewingReportId, isPackOpen]);
 
   // Opens a planned downtime's board, starting with no department selected and no old message
   const openPlan = (planId) => {
@@ -1541,6 +1546,14 @@ const App = () => {
     }
   };
 
+  // Opens the printable pack. Every Header gets this, so the button shows in every state.
+  const openPack = () => setIsPackOpen(true);
+
+  // Before the other checks, so the pack still opens when the board couldn't load
+  if (isPackOpen) {
+    return <PrintablePack onBack={() => setIsPackOpen(false)} />;
+  }
+
   if (viewingReportId) {
     return <ReadinessReport activationId={viewingReportId} onBack={() => setViewingReportId(null)} />;
   }
@@ -1549,7 +1562,7 @@ const App = () => {
   if (failed && !board) {
     return (
       <Page>
-        <Header activation={null} isAdmin={false} />
+        <Header activation={null} isAdmin={false} onOpenPack={openPack} />
         <SectionMessage appearance="error">
           <Stack space="space.150" alignInline="start">
             <Text>Couldn't load the command board. Check your connection and try again.</Text>
@@ -1563,7 +1576,7 @@ const App = () => {
   if (!board) {
     return (
       <Page>
-        <Header activation={null} isAdmin={false} />
+        <Header activation={null} isAdmin={false} onOpenPack={openPack} />
         <Spinner size="large" label="Loading the command board" />
       </Page>
     );
@@ -1652,6 +1665,7 @@ const App = () => {
           isPlanned
           onBack={() => setViewingPlanId(null)}
           onCancelPlan={() => setCancelPlan(plan)}
+          onOpenPack={openPack}
         />
         <PlannedBanner plan={plan} waiting={planWaiting} acknowledged={planAcknowledged} />
         <Inline space="space.200" alignBlock="stretch" shouldWrap>
@@ -1703,6 +1717,7 @@ const App = () => {
           anythingRunning={board.anythingRunning}
           onSchedule={() => setIsScheduleOpen(true)}
           onStartDrill={() => setIsStartDrillOpen(true)}
+          onOpenPack={openPack}
         />
         <Box xcss={whiteCard}>
           <Text>No active downtime</Text>
@@ -1725,6 +1740,7 @@ const App = () => {
           isAdmin={isAdmin}
           onSchedule={() => setIsScheduleOpen(true)}
           onOpenReport={() => setViewingReportId(board.activation.id)}
+          onOpenPack={openPack}
         />
         <Recovery board={board} onUpdate={openUpdate} />
         {board.upcoming.length > 0 && (
@@ -1757,7 +1773,12 @@ const App = () => {
   return (
     <Page>
       {refreshWarning}
-      <Header activation={board.activation} isAdmin={isAdmin} onEndDrill={() => setIsEndDrillOpen(true)} />
+      <Header
+        activation={board.activation}
+        isAdmin={isAdmin}
+        onEndDrill={() => setIsEndDrillOpen(true)}
+        onOpenPack={openPack}
+      />
       <Banner board={board} active={active} overdue={overdue} waiting={waiting} acknowledged={acknowledged} />
       <Inline space="space.200" alignBlock="stretch" shouldWrap>
         <Lane
