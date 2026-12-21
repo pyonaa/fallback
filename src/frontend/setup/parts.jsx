@@ -15,8 +15,13 @@ const tileRowStyle = xcss({
   '@media (min-width: 30rem)': { width: '0', minWidth: '384px' }, // three 120 px tiles plus the two spaces between
 });
 
+// Every tab's cards sit in this: the full width of the page, with a gap under the tab row.
+// "100%" is needed because the tab's panel doesn't stretch what's inside it.
+const tabAreaStyle = xcss({ width: '100%', paddingBlockStart: 'space.200' });
+
 // Less padding on a phone (below 480 px), so the cards get more room
 const listCardStyle = xcss({
+  width: '100%',
   backgroundColor: 'elevation.surface',
   borderStyle: 'solid',
   borderWidth: 'border.width', // 1 px
@@ -26,6 +31,7 @@ const listCardStyle = xcss({
   '@media (min-width: 30rem)': { padding: 'space.300' },
 });
 const formCardStyle = xcss({
+  width: '100%',
   backgroundColor: 'color.background.accent.blue.subtlest',
   borderRadius: 'radius.xlarge', // about 12 px
   padding: 'space.200',
@@ -73,28 +79,46 @@ export const SetupBanner = ({ counts }) => (
 
 // ----- Cards -----
 
+// Full width, with the gap under the tab row. Each tab's cards go in one of these.
+const TabArea = ({ children }) => <Box xcss={tabAreaStyle}>{children}</Box>;
+
+// ListCard and FormCard are for a tab with only one card (Demo, Settings),
+// so they bring their own TabArea. TwoCards and StackedCards have one around both cards.
+
 // White card with a thin border, for a tab's list or table
-export const ListCard = ({ children }) => <Box xcss={listCardStyle}>{children}</Box>;
+export const ListCard = ({ children }) => (
+  <TabArea>
+    <Box xcss={listCardStyle}>{children}</Box>
+  </TabArea>
+);
 
 // Pale blue card, for a tab's form
-export const FormCard = ({ children }) => <Box xcss={formCardStyle}>{children}</Box>;
+export const FormCard = ({ children }) => (
+  <TabArea>
+    <Box xcss={formCardStyle}>{children}</Box>
+  </TabArea>
+);
 
 // The list and the form side by side on a wide screen, stacked on a phone
 export const TwoCards = ({ list, form }) => (
-  <Inline space="space.200" alignBlock="start" shouldWrap>
-    <Box xcss={listColumn}>
-      <ListCard>{list}</ListCard>
-    </Box>
-    <Box xcss={formColumn}>
-      <FormCard>{form}</FormCard>
-    </Box>
-  </Inline>
+  <TabArea>
+    <Inline space="space.200" alignBlock="start" shouldWrap>
+      <Box xcss={listColumn}>
+        <Box xcss={listCardStyle}>{list}</Box>
+      </Box>
+      <Box xcss={formColumn}>
+        <Box xcss={formCardStyle}>{form}</Box>
+      </Box>
+    </Inline>
+  </TabArea>
 );
 
 // The list at full width on top and the form under it, for tabs with wide tables
 export const StackedCards = ({ list, form }) => (
-  <Stack space="space.200">
-    <ListCard>{list}</ListCard>
-    <FormCard>{form}</FormCard>
-  </Stack>
+  <TabArea>
+    <Stack space="space.200">
+      <Box xcss={listCardStyle}>{list}</Box>
+      <Box xcss={formCardStyle}>{form}</Box>
+    </Stack>
+  </TabArea>
 );
