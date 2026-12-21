@@ -2,6 +2,7 @@
 // The data comes from getReadinessReport in src/resolvers/report.js, ready to show.
 // It loads once when it opens, with no automatic refresh.
 // Under the findings, Jira admins can create the improvement plan in Jira (Close the Gaps, task #54).
+// Above the findings, a card shows how many of the last drill's improvement tasks are fixed (task #55).
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { Box, Button, Heading, Inline, Lozenge, SectionMessage, Spinner, Stack, Text, xcss } from '@forge/react';
@@ -32,6 +33,19 @@ const findingsCardStyle = xcss({
   borderRadius: 'radius.xlarge', // about 12 px
   '@media (min-width: 30rem)': { padding: 'space.300' },
 });
+
+// The "Gaps from the last drill" card: pale blue, with the same padding and corners as the findings card
+const gapsCardStyle = xcss({
+  backgroundColor: 'color.background.accent.blue.subtlest',
+  padding: 'space.200',
+  borderRadius: 'radius.xlarge', // about 12 px
+  '@media (min-width: 30rem)': { padding: 'space.300' },
+});
+
+// Its bar's segments, the same size as the command board's: dark blue for a fixed task, pale blue for the others
+const segmentSize = { flexGrow: 1, width: '0', height: '6px', borderRadius: 'radius.full' };
+const fixedSegment = xcss({ ...segmentSize, backgroundColor: 'color.background.brand.bold' });
+const notFixedSegment = xcss({ ...segmentSize, backgroundColor: 'color.background.accent.blue.subtler' });
 
 // One finding: a white box with a thin grey edge. On a phone (below 480 px) it takes the full width.
 // On a wider screen each box is at least 40% wide, so two fit in a row but never three.
@@ -114,6 +128,78 @@ const ReportTiles = ({ report }) => {
           </Inline>
         </Box>
       </Inline>
+    </Box>
+  );
+};
+
+// ----- Gaps from the last drill -----
+
+// The tag on the right of each task row. Written in capitals, because Lozenge doesn't change the case by itself.
+const GAP_TAGS = {
+  done: { label: 'DONE', appearance: 'success' },
+  open: { label: 'STILL OPEN', appearance: 'default' },
+  unknown: { label: "CAN'T CHECK", appearance: 'default' },
+};
+
+// How many of the last drill's improvement tasks are fixed now. gaps comes from loadGaps in
+// src/resolvers/report.js: either failedText, or the count, a segment bar and one row per task.
+const GapsCard = ({ gaps }) => {
+  const title = (
+    <Heading as="h2" size="small">
+      Gaps from the last drill
+    </Heading>
+  );
+
+  // Jira gave back none of the tasks, so there is nothing to count
+  if (gaps.failedText) {
+    return (
+      <Box xcss={gapsCardStyle}>
+        <Stack space="space.050">
+          {title}
+          <Text as="span">{gaps.failedText}</Text>
+        </Stack>
+      </Box>
+    );
+  }
+
+  return (
+    <Box xcss={gapsCardStyle}>
+      <Stack space="space.200">
+        {title}
+        <Stack space="space.100">
+          <Inline space="space.100" alignBlock="baseline" shouldWrap>
+            <Heading as="span" size="large">
+              {gaps.countText}
+            </Heading>
+            <Text as="span">{gaps.sinceText}</Text>
+          </Inline>
+          {/* One segment per task; the first fixedCount are filled in */}
+          <Inline space="space.050">
+            {gaps.items.map((item, index) => (
+              <Box key={item.n} xcss={index < gaps.fixedCount ? fixedSegment : notFixedSegment} />
+            ))}
+          </Inline>
+        </Stack>
+        <Box xcss={whiteCard}>
+          <Stack space="space.150">
+            {gaps.items.map((item) => {
+              const tag = GAP_TAGS[item.status];
+              return (
+                <Inline key={item.n} spread="space-between" alignBlock="center" space="space.100" shouldWrap>
+                  <Inline space="space.050" alignBlock="center" shouldWrap>
+                    {/* Opens the task in Jira, like the key in a finding box */}
+                    <Button appearance="link" spacing="none" onClick={() => router.navigate(`/browse/${item.taskKey}`)}>
+                      {item.taskKey}
+                    </Button>
+                    <Text as="span">{`· ${item.label}`}</Text>
+                  </Inline>
+                  <Lozenge appearance={tag.appearance}>{tag.label}</Lozenge>
+                </Inline>
+              );
+            })}
+          </Stack>
+        </Box>
+      </Stack>
     </Box>
   );
 };
@@ -406,6 +492,8 @@ export const ReadinessReport = ({ activationId, onBack }) => {
         </Inline>
         <ReportTiles report={report} />
       </Stack>
+      {/* null when the last drill has no improvement tasks to check */}
+      {report.gaps && <GapsCard gaps={report.gaps} />}
       <Findings findings={report.findings} plan={report.plan} activationId={activationId} onPlanCreated={load} />
       {/* "stretch" keeps both cards the same height. On a phone Time to acknowledge comes first. */}
       <Inline space="space.200" alignBlock="stretch" shouldWrap>
