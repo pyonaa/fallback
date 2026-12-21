@@ -386,6 +386,7 @@ resolver.define('getCommandBoard', async ({ payload }) => {
 
   // Back-entry tasks, only while recovering. Read one by one, because a direct read is always current.
   // Stood-down departments have no task.
+  let backEntryDeadline = null; // every task gets the same deadline when recovery starts
   const recoveryTasks =
     activation.status !== 'recovering'
       ? []
@@ -395,6 +396,7 @@ resolver.define('getCommandBoard', async ({ payload }) => {
               .filter((department) => department.status !== 'stood down')
               .map(async (department) => {
                 const task = await getRecoveryTask(activation.id, department.id);
+                if (task) backEntryDeadline = task.deadline;
                 return task && { id: department.id, name: department.name, ...describeRecoveryTask(task, timeZone, now) };
               })
           )
@@ -413,6 +415,12 @@ resolver.define('getCommandBoard', async ({ payload }) => {
       endedTime: formatTime(activation.endedAt) ?? null,
     },
     recoveryTasks,
+    // The back-entry deadline, e.g. "Tue 22 Dec, 16:18", and whole hours left (rounded down, never below 0).
+    // Both null when there are no back-entry tasks.
+    deadlineText: backEntryDeadline
+      ? `${formatShortDate(backEntryDeadline, timeZone)}, ${formatClockTime(backEntryDeadline, timeZone)}`
+      : null,
+    hoursLeft: backEntryDeadline ? Math.max(0, Math.floor((Date.parse(backEntryDeadline) - now) / 3600000)) : null,
     minutesSinceStart: Math.max(0, Math.floor((now - startedAt) / 60000)),
     deadlineMinutes: ackDeadlineMinutes,
     backEntryDeadlineHours, // for the End drill pop-up

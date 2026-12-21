@@ -25,6 +25,7 @@ import ForgeReconciler, {
   ModalHeader,
   ModalTitle,
   ModalTransition,
+  ProgressBar,
   RequiredAsterisk,
   SectionMessage,
   Select,
@@ -68,8 +69,13 @@ const upcomingBox = xcss({
   '@media (min-width: 30rem)': { padding: 'space.200' },
 });
 const plannedBadge = xcss({ ...stateBadgeBase, backgroundColor: 'color.background.accent.teal.bolder' });
+// Light-blue RECOVERING badge, the same blue as the incident panel's RECOVERING label
+const recoveringBadge = xcss({ ...stateBadgeBase, backgroundColor: 'color.background.accent.blue.subtler' });
 const advanceSegment = xcss({ ...segmentSize, backgroundColor: 'color.background.brand.bold' });
 const notYetSegment = xcss({ ...segmentSize, backgroundColor: 'color.background.accent.blue.subtler' });
+
+// On a narrow screen the back-entry table scrolls sideways instead of sticking out
+const tableScroll = xcss({ overflow: 'auto' });
 
 // Schedule form: the date and the time share a row, on a phone too
 const halfRow = xcss({ flexGrow: 1, width: '0' });
@@ -209,6 +215,15 @@ const PlannedBadge = () => (
   </Box>
 );
 
+// RECOVERING badge, while back-entry is in progress. Dark text, because white is unreadable on light blue.
+const RecoveringBadge = () => (
+  <Box xcss={recoveringBadge}>
+    <Text size="small" weight="bold" color="color.text.accent.blue.bolder">
+      RECOVERING
+    </Text>
+  </Box>
+);
+
 // isPlanned: the planned board is showing, with its own buttons instead of Schedule and Start drill
 const Header = ({
   activation,
@@ -226,7 +241,11 @@ const Header = ({
   <Inline spread="space-between" alignBlock="center" space="space.150" shouldWrap>
     <Inline space="space.150" alignBlock="center">
       <Heading as="h1">Command board</Heading>
-      {activation && <StateBadge isDrill={activation.type === 'drill'} />}
+      {/* While recovering, only a drill keeps its DRILL badge: a resolved downtime isn't LIVE any more */}
+      {activation && (activation.status !== 'recovering' || activation.type === 'drill') && (
+        <StateBadge isDrill={activation.type === 'drill'} />
+      )}
+      {activation?.status === 'recovering' && <RecoveringBadge />}
       {isPlanned && <PlannedBadge />}
     </Inline>
     <Inline space="space.100" alignBlock="start" shouldWrap>
@@ -353,6 +372,59 @@ const PlannedBanner = ({ plan, waiting, acknowledged }) => {
         </BlueTile>,
         <BlueTile key="duration" label="Duration" value={formatDuration(plan.durationMinutes)}>
           <TileNote>{`Recovery starts at ${plan.recoveryTime}`}</TileNote>
+        </BlueTile>,
+      ]}
+    />
+  );
+};
+
+// The banner while recovering (back-entry in progress). Counts only, never patient details.
+const RecoveryBanner = ({ board }) => {
+  const { activation, recoveryTasks: tasks } = board;
+  let ended = `${activation.systemNames} downtime ended ${activation.endedTime}`;
+  if (activation.type === 'drill') ended = `Drill ended ${activation.endedTime}`;
+  else if (activation.incidentKey) ended = `Incident ${activation.incidentKey} resolved ${activation.endedTime}`;
+  const subtitle = board.deadlineText ? `${ended} · back-entry deadline ${board.deadlineText}` : ended;
+
+  const stillEntering = tasks.filter((task) => !task.doneTime);
+  // Tasks with no counts yet count as 0 of 0
+  const formsEntered = tasks.reduce((sum, task) => sum + (task.formsEntered ?? 0), 0);
+  const formsTotal = tasks.reduce((sum, task) => sum + (task.formsTotal ?? 0), 0);
+  // Every task shares one deadline, so any late task means the deadline has passed
+  const deadlinePassed = tasks.some((task) => task.isLate);
+
+  return (
+    <BannerFrame
+      title={`Recovery: ${activation.systemNames}`}
+      subtitle={subtitle}
+      tiles={[
+        <WhiteTile
+          key="entering"
+          label="Still entering"
+          color="color.text.accent.blue.bolder"
+          count={stillEntering.length}
+          detail={stillEntering.length > 0 && stillEntering.map((task) => task.name).join(', ')}
+        />,
+        <BlueTile key="forms" label="Forms entered" value={`${formsEntered} of ${formsTotal}`} space="space.100">
+          {/* "inverse" is the progress bar made for dark backgrounds */}
+          <ProgressBar
+            appearance="inverse"
+            value={formsTotal > 0 ? formsEntered / formsTotal : 0}
+            ariaLabel={`${formsEntered} of ${formsTotal} forms entered`}
+          />
+        </BlueTile>,
+        <BlueTile
+          key="done"
+          label="Departments done"
+          value={`${tasks.length - stillEntering.length} of ${tasks.length}`}
+          space="space.100"
+        >
+          <Segments total={tasks.length} filled={tasks.length - stillEntering.length} />
+        </BlueTile>,
+        <BlueTile key="left" label="Time left" value={`${board.hoursLeft ?? 0} h`}>
+          <TileNote>
+            {deadlinePassed ? 'Deadline passed' : `${board.backEntryDeadlineHours} h after it ended`}
+          </TileNote>
         </BlueTile>,
       ]}
     />
@@ -682,7 +754,9 @@ const Recovery = ({ board, onUpdate }) => {
           </Heading>
           <Text color="color.text.subtle">{`${ended} · ${doneCount} of ${tasks.length} departments done`}</Text>
         </Stack>
-        <DynamicTable head={RECOVERY_HEAD} rows={rows} emptyView={<Text>No back-entry tasks.</Text>} />
+        <Box xcss={tableScroll}>
+          <DynamicTable head={RECOVERY_HEAD} rows={rows} emptyView={<Text>No back-entry tasks.</Text>} />
+        </Box>
       </Stack>
     </Box>
   );
@@ -1742,6 +1816,7 @@ const App = () => {
           onOpenReport={() => setViewingReportId(board.activation.id)}
           onOpenPack={openPack}
         />
+        <RecoveryBanner board={board} />
         <Recovery board={board} onUpdate={openUpdate} />
         {board.upcoming.length > 0 && (
           <UpcomingCard upcoming={board.upcoming} isAdmin={isAdmin} onView={openPlan} onCancel={setCancelPlan} />
