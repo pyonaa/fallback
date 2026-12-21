@@ -19,6 +19,7 @@ import {
   Textfield,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
+import { StackedCards } from './parts';
 
 // An empty form. isEdit is true while changing a saved procedure.
 // steps is plain text with one step per line. New procedures start ticked as samples,
@@ -50,7 +51,8 @@ const head = {
 // Turns saved records into dropdown choices: { label: name, value: id }
 const toOptions = (records) => (records ?? []).map((r) => ({ label: r.name, value: r.id }));
 
-export const ProceduresScreen = () => {
+// onSaved updates the counts in the page's banner
+export const ProceduresScreen = ({ onSaved }) => {
   const [procedures, setProcedures] = useState(null); // null means "still loading"
   const [departments, setDepartments] = useState([]);
   const [systems, setSystems] = useState([]);
@@ -105,6 +107,7 @@ export const ProceduresScreen = () => {
         setError(result.error); // e.g. no department or no steps: nothing was saved
       } else {
         showForm(emptyForm);
+        onSaved();
         await loadAll();
       }
     } catch (err) {
@@ -144,96 +147,100 @@ export const ProceduresScreen = () => {
   }));
 
   return (
-    <Stack space="space.200">
-      <DynamicTable
-        head={head}
-        rows={rows}
-        isLoading={procedures === null && !error}
-        // Still null here means the list couldn't be loaded, so it may not really be empty
-        emptyView={
-          <Text>{procedures === null ? "Couldn't load the procedures. Reload the page to try again." : 'No procedures yet.'}</Text>
-        }
-      />
-
-      <Stack space="space.100">
-        <Heading as="h3">{form.isEdit ? 'Edit procedure' : 'Add a procedure'}</Heading>
-        {form.isEdit && (
-          <Text>
-            The department and system can't be changed. To use other ones, add a new procedure.
-          </Text>
-        )}
-
-        <Label labelFor="procedure-department">Department</Label>
-        <Select
-          inputId="procedure-department"
-          options={departmentOptions}
-          value={departmentOptions.find((o) => o.value === form.departmentId) ?? null}
-          onChange={(option) => update({ departmentId: option?.value ?? '' })}
-          isDisabled={form.isEdit}
+    // The table full width in a white card, and the form under it in a pale blue card
+    <StackedCards
+      list={
+        <DynamicTable
+          head={head}
+          rows={rows}
+          isLoading={procedures === null && !error}
+          // Still null here means the list couldn't be loaded, so it may not really be empty
+          emptyView={
+            <Text>{procedures === null ? "Couldn't load the procedures. Reload the page to try again." : 'No procedures yet.'}</Text>
+          }
         />
+      }
+      form={
+        <Stack space="space.100">
+          <Heading as="h3">{form.isEdit ? 'Edit procedure' : 'Add a procedure'}</Heading>
+          {form.isEdit && (
+            <Text>
+              The department and system can't be changed. To use other ones, add a new procedure.
+            </Text>
+          )}
 
-        <Label labelFor="procedure-system">System</Label>
-        <Select
-          inputId="procedure-system"
-          options={systemOptions}
-          value={systemOptions.find((o) => o.value === form.systemId) ?? null}
-          onChange={(option) => update({ systemId: option?.value ?? '' })}
-          isDisabled={form.isEdit}
-        />
+          <Label labelFor="procedure-department">Department</Label>
+          <Select
+            inputId="procedure-department"
+            options={departmentOptions}
+            value={departmentOptions.find((o) => o.value === form.departmentId) ?? null}
+            onChange={(option) => update({ departmentId: option?.value ?? '' })}
+            isDisabled={form.isEdit}
+          />
 
-        <Label labelFor="procedure-title">Title (optional)</Label>
-        <Textfield
-          id="procedure-title"
-          value={form.title}
-          onChange={(event) => update({ title: event.target.value })}
-        />
-        <HelperMessage>No patient details</HelperMessage>
+          <Label labelFor="procedure-system">System</Label>
+          <Select
+            inputId="procedure-system"
+            options={systemOptions}
+            value={systemOptions.find((o) => o.value === form.systemId) ?? null}
+            onChange={(option) => update({ systemId: option?.value ?? '' })}
+            isDisabled={form.isEdit}
+          />
 
-        <Label labelFor="procedure-steps">Steps (one per line)</Label>
-        <TextArea
-          id="procedure-steps"
-          value={form.steps}
-          minimumRows={6}
-          onChange={(event) => update({ steps: event.target.value })}
-        />
-        <HelperMessage>No patient details</HelperMessage>
+          <Label labelFor="procedure-title">Title (optional)</Label>
+          <Textfield
+            id="procedure-title"
+            value={form.title}
+            onChange={(event) => update({ title: event.target.value })}
+          />
+          <HelperMessage>No patient details</HelperMessage>
 
-        <Label labelFor="procedure-version">Version</Label>
-        <Textfield
-          id="procedure-version"
-          value={form.version}
-          onChange={(event) => update({ version: event.target.value })}
-        />
+          <Label labelFor="procedure-steps">Steps (one per line)</Label>
+          <TextArea
+            id="procedure-steps"
+            value={form.steps}
+            minimumRows={6}
+            onChange={(event) => update({ steps: event.target.value })}
+          />
+          <HelperMessage>No patient details</HelperMessage>
 
-        <Label labelFor="procedure-approved-by">Approved by</Label>
-        <Textfield
-          id="procedure-approved-by"
-          value={form.approvedBy}
-          onChange={(event) => update({ approvedBy: event.target.value })}
-        />
+          <Label labelFor="procedure-version">Version</Label>
+          <Textfield
+            id="procedure-version"
+            value={form.version}
+            onChange={(event) => update({ version: event.target.value })}
+          />
 
-        <Label labelFor="procedure-approved-on">Approved on</Label>
-        <DatePicker
-          id="procedure-approved-on"
-          value={form.approvedOn}
-          placeholder="Select a date"
-          onChange={(value) => update({ approvedOn: value ?? '' })}
-        />
+          <Label labelFor="procedure-approved-by">Approved by</Label>
+          <Textfield
+            id="procedure-approved-by"
+            value={form.approvedBy}
+            onChange={(event) => update({ approvedBy: event.target.value })}
+          />
 
-        <Checkbox
-          label="SAMPLE, NOT CLINICAL GUIDANCE (untick for a real, approved procedure)"
-          isChecked={form.isSample}
-          onChange={(event) => update({ isSample: event.target.checked })}
-        />
+          <Label labelFor="procedure-approved-on">Approved on</Label>
+          <DatePicker
+            id="procedure-approved-on"
+            value={form.approvedOn}
+            placeholder="Select a date"
+            onChange={(value) => update({ approvedOn: value ?? '' })}
+          />
 
-        {error && <ErrorMessage>{error}</ErrorMessage>}
-        <Inline space="space.100">
-          <Button appearance="primary" onClick={save} isDisabled={saving}>
-            Save
-          </Button>
-          {form.isEdit && <Button onClick={() => showForm(emptyForm)}>Cancel</Button>}
-        </Inline>
-      </Stack>
-    </Stack>
+          <Checkbox
+            label="SAMPLE, NOT CLINICAL GUIDANCE (untick for a real, approved procedure)"
+            isChecked={form.isSample}
+            onChange={(event) => update({ isSample: event.target.checked })}
+          />
+
+          {error && <ErrorMessage>{error}</ErrorMessage>}
+          <Inline space="space.100">
+            <Button appearance="primary" onClick={save} isDisabled={saving}>
+              Save
+            </Button>
+            {form.isEdit && <Button onClick={() => showForm(emptyForm)}>Cancel</Button>}
+          </Inline>
+        </Stack>
+      }
+    />
   );
 };

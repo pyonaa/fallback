@@ -15,6 +15,7 @@ import {
   Textfield,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
+import { StackedCards } from './parts';
 
 const emptyForm = { name: '', role: '', extension: '' };
 
@@ -147,49 +148,53 @@ export const PhoneTreeScreen = () => {
   }));
 
   return (
-    <Stack space="space.200">
-      <DynamicTable
-        head={head}
-        rows={rows}
-        isLoading={phoneTree === null && !error}
-        // Still null here means the list couldn't be loaded, so it may not really be empty
-        emptyView={
-          <Text>{phoneTree === null ? "Couldn't load the phone tree. Reload the page to try again." : 'No one in the phone tree yet.'}</Text>
-        }
-      />
+    // The table full width in a white card, and the form under it in a pale blue card
+    <StackedCards
+      list={
+        <DynamicTable
+          head={head}
+          rows={rows}
+          isLoading={phoneTree === null && !error}
+          // Still null here means the list couldn't be loaded, so it may not really be empty
+          emptyView={
+            <Text>{phoneTree === null ? "Couldn't load the phone tree. Reload the page to try again." : 'No one in the phone tree yet.'}</Text>
+          }
+        />
+      }
+      form={
+        <Stack space="space.100">
+          <Heading as="h3">{editingIndex === null ? 'Add a person' : 'Edit person'}</Heading>
+          <Label labelFor="phone-tree-name">Name</Label>
+          <Textfield
+            id="phone-tree-name"
+            value={form.name}
+            onChange={(event) => setForm({ ...form, name: event.target.value })}
+          />
+          <Label labelFor="phone-tree-role">Role (optional)</Label>
+          <Textfield
+            id="phone-tree-role"
+            value={form.role}
+            onChange={(event) => setForm({ ...form, role: event.target.value })}
+          />
+          <Label labelFor="phone-tree-extension">Extension</Label>
+          <Textfield
+            id="phone-tree-extension"
+            value={form.extension}
+            onChange={(event) => setForm({ ...form, extension: event.target.value })}
+          />
+          <HelperMessage>Work extensions or desk phones only, never personal numbers.</HelperMessage>
 
-      <Stack space="space.100">
-        <Heading as="h3">{editingIndex === null ? 'Add a person' : 'Edit person'}</Heading>
-        <Label labelFor="phone-tree-name">Name</Label>
-        <Textfield
-          id="phone-tree-name"
-          value={form.name}
-          onChange={(event) => setForm({ ...form, name: event.target.value })}
-        />
-        <Label labelFor="phone-tree-role">Role (optional)</Label>
-        <Textfield
-          id="phone-tree-role"
-          value={form.role}
-          onChange={(event) => setForm({ ...form, role: event.target.value })}
-        />
-        <Label labelFor="phone-tree-extension">Extension</Label>
-        <Textfield
-          id="phone-tree-extension"
-          value={form.extension}
-          onChange={(event) => setForm({ ...form, extension: event.target.value })}
-        />
-        <HelperMessage>Work extensions or desk phones only, never personal numbers.</HelperMessage>
-
-        {error && <ErrorMessage>{error}</ErrorMessage>}
-        <Inline space="space.100">
-          <Button appearance="primary" onClick={saveForm} isDisabled={saving || phoneTree === null}>
-            Save
-          </Button>
-          {editingIndex !== null && (
-            <Button onClick={() => showForm(emptyForm, null)}>Cancel</Button>
-          )}
-        </Inline>
-      </Stack>
-    </Stack>
+          {error && <ErrorMessage>{error}</ErrorMessage>}
+          <Inline space="space.100">
+            <Button appearance="primary" onClick={saveForm} isDisabled={saving || phoneTree === null}>
+              Save
+            </Button>
+            {editingIndex !== null && (
+              <Button onClick={() => showForm(emptyForm, null)}>Cancel</Button>
+            )}
+          </Inline>
+        </Stack>
+      }
+    />
   );
 };

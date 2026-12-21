@@ -3,6 +3,7 @@
 
 import React, { useEffect, useState } from 'react';
 import {
+  Box,
   Button,
   ErrorMessage,
   HelperMessage,
@@ -13,8 +14,13 @@ import {
   Text,
   Textfield,
   UserPicker,
+  xcss,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
+import { FormCard } from './parts';
+
+// The card fills the page, but the fields stop at about 480 px so they aren't too wide to read
+const fieldsStyle = xcss({ maxWidth: '480px' });
 
 // Turns a list of names into dropdown choices: { label: name, value: name }
 const toNameOptions = (names) => names.map((name) => ({ label: name, value: name }));
@@ -104,63 +110,68 @@ export const SettingsScreen = () => {
   );
 
   return (
-    <Stack space="space.100">
-      {numberField('settings-ack', 'Acknowledgement deadline (minutes)', 'ackDeadlineMinutes')}
-      {numberField('settings-back-entry', 'Back-entry deadline (hours)', 'backEntryDeadlineHours')}
-      {numberField('settings-review', 'Procedure review period (months)', 'procedureReviewMonths')}
-
-      <Label labelFor="settings-time-zone">Time zone</Label>
-      <Select
-        inputId="settings-time-zone"
-        options={timeZoneOptions}
-        value={timeZoneOptions.find((o) => o.value === form.timeZone) ?? null}
-        onChange={(option) => update({ timeZone: option?.value ?? '' })}
-      />
-
-      {/* Only the picker, no typed account ID: Jira tasks can only go to licensed users */}
-      <UserPicker
-        name="improvement-owner"
-        label="Improvement owner"
-        defaultValue={form.improvementOwner.accountId || undefined}
-        onChange={(user) =>
-          update({ improvementOwner: { accountId: user?.id ?? '', name: user?.name ?? '' } })
-        }
-      />
-      <HelperMessage>Needed for Close the Gaps.</HelperMessage>
-
-      <Label labelFor="settings-project">Improvement project</Label>
-      <Select
-        inputId="settings-project"
-        options={projectOptions}
-        value={projectOptions.find((o) => o.value === form.improvementProjectId) ?? null}
-        // A new project has other issue types, so the issue type is cleared
-        onChange={(option) =>
-          update({ improvementProjectId: option?.value ?? '', improvementIssueTypeId: '' })
-        }
-        isClearable
-      />
-      <HelperMessage>Needed for Close the Gaps.</HelperMessage>
-
-      <Label labelFor="settings-issue-type">Improvement issue type</Label>
-      <Select
-        inputId="settings-issue-type"
-        options={issueTypeOptions}
-        value={issueTypeOptions.find((o) => o.value === form.improvementIssueTypeId) ?? null}
-        onChange={(option) => update({ improvementIssueTypeId: option?.value ?? '' })}
-        isDisabled={!chosenProject}
-        isClearable
-      />
-      <HelperMessage>Needed for Close the Gaps.</HelperMessage>
-
-      {error && <ErrorMessage>{error}</ErrorMessage>}
-      {message && (
-        <SectionMessage appearance="success">
-          <Text>{message}</Text>
-        </SectionMessage>
-      )}
-      <Button appearance="primary" onClick={save} isDisabled={saving}>
-        Save
-      </Button>
-    </Stack>
+    // The whole form in one pale blue card
+    <FormCard>
+      <Box xcss={fieldsStyle}>
+        <Stack space="space.100">
+          {numberField('settings-ack', 'Acknowledgement deadline (minutes)', 'ackDeadlineMinutes')}
+          {numberField('settings-back-entry', 'Back-entry deadline (hours)', 'backEntryDeadlineHours')}
+          {numberField('settings-review', 'Procedure review period (months)', 'procedureReviewMonths')}
+  
+          <Label labelFor="settings-time-zone">Time zone</Label>
+          <Select
+            inputId="settings-time-zone"
+            options={timeZoneOptions}
+            value={timeZoneOptions.find((o) => o.value === form.timeZone) ?? null}
+            onChange={(option) => update({ timeZone: option?.value ?? '' })}
+          />
+  
+          {/* Only the picker, no typed account ID: Jira tasks can only go to licensed users */}
+          <UserPicker
+            name="improvement-owner"
+            label="Improvement owner"
+            defaultValue={form.improvementOwner.accountId || undefined}
+            onChange={(user) =>
+              update({ improvementOwner: { accountId: user?.id ?? '', name: user?.name ?? '' } })
+            }
+          />
+          <HelperMessage>Needed for Close the Gaps.</HelperMessage>
+  
+          <Label labelFor="settings-project">Improvement project</Label>
+          <Select
+            inputId="settings-project"
+            options={projectOptions}
+            value={projectOptions.find((o) => o.value === form.improvementProjectId) ?? null}
+            // A new project has other issue types, so the issue type is cleared
+            onChange={(option) =>
+              update({ improvementProjectId: option?.value ?? '', improvementIssueTypeId: '' })
+            }
+            isClearable
+          />
+          <HelperMessage>Needed for Close the Gaps.</HelperMessage>
+  
+          <Label labelFor="settings-issue-type">Improvement issue type</Label>
+          <Select
+            inputId="settings-issue-type"
+            options={issueTypeOptions}
+            value={issueTypeOptions.find((o) => o.value === form.improvementIssueTypeId) ?? null}
+            onChange={(option) => update({ improvementIssueTypeId: option?.value ?? '' })}
+            isDisabled={!chosenProject}
+            isClearable
+          />
+          <HelperMessage>Needed for Close the Gaps.</HelperMessage>
+  
+          {error && <ErrorMessage>{error}</ErrorMessage>}
+          {message && (
+            <SectionMessage appearance="success">
+              <Text>{message}</Text>
+            </SectionMessage>
+          )}
+          <Button appearance="primary" onClick={save} isDisabled={saving}>
+            Save
+          </Button>
+        </Stack>
+      </Box>
+    </FormCard>
   );
 };

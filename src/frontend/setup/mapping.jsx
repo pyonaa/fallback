@@ -14,6 +14,7 @@ import {
   Text,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
+import { TwoCards } from './parts';
 
 const emptyForm = { systemId: '', departmentId: '' };
 
@@ -104,43 +105,47 @@ export const MappingScreen = () => {
   }));
 
   return (
-    <Stack space="space.200">
-      <DynamicTable
-        head={head}
-        rows={rows}
-        isLoading={mappings === null && !error}
-        // Still null here means the list couldn't be loaded, so it may not really be empty
-        emptyView={
-          <Text>{mappings === null ? "Couldn't load the mappings. Reload the page to try again." : 'No mappings yet.'}</Text>
-        }
-      />
-
-      <Stack space="space.100">
-        <Heading as="h3">Map a department to a system</Heading>
-
-        <Label labelFor="mapping-system">System</Label>
-        <Select
-          inputId="mapping-system"
-          options={systemOptions}
-          value={systemOptions.find((o) => o.value === form.systemId) ?? null}
-          onChange={(option) => setForm({ ...form, systemId: option?.value ?? '' })}
+    // The table in a white card and the form in a pale blue card, side by side on a wide screen
+    <TwoCards
+      list={
+        <DynamicTable
+          head={head}
+          rows={rows}
+          isLoading={mappings === null && !error}
+          // Still null here means the list couldn't be loaded, so it may not really be empty
+          emptyView={
+            <Text>{mappings === null ? "Couldn't load the mappings. Reload the page to try again." : 'No mappings yet.'}</Text>
+          }
         />
+      }
+      form={
+        <Stack space="space.100">
+          <Heading as="h3">Map a department to a system</Heading>
 
-        <Label labelFor="mapping-department">Department</Label>
-        <Select
-          inputId="mapping-department"
-          options={departmentOptions}
-          value={departmentOptions.find((o) => o.value === form.departmentId) ?? null}
-          onChange={(option) => setForm({ ...form, departmentId: option?.value ?? '' })}
-        />
+          <Label labelFor="mapping-system">System</Label>
+          <Select
+            inputId="mapping-system"
+            options={systemOptions}
+            value={systemOptions.find((o) => o.value === form.systemId) ?? null}
+            onChange={(option) => setForm({ ...form, systemId: option?.value ?? '' })}
+          />
 
-        {error && <ErrorMessage>{error}</ErrorMessage>}
-        <Inline space="space.100">
-          <Button appearance="primary" onClick={save} isDisabled={saving}>
-            Save
-          </Button>
-        </Inline>
-      </Stack>
-    </Stack>
+          <Label labelFor="mapping-department">Department</Label>
+          <Select
+            inputId="mapping-department"
+            options={departmentOptions}
+            value={departmentOptions.find((o) => o.value === form.departmentId) ?? null}
+            onChange={(option) => setForm({ ...form, departmentId: option?.value ?? '' })}
+          />
+
+          {error && <ErrorMessage>{error}</ErrorMessage>}
+          <Inline space="space.100">
+            <Button appearance="primary" onClick={save} isDisabled={saving}>
+              Save
+            </Button>
+          </Inline>
+        </Stack>
+      }
+    />
   );
 };
