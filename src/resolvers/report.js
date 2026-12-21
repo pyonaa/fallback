@@ -309,17 +309,23 @@ const buildFindings = async ({ drill, systems, departments, deadlinePassed, revi
   }));
 };
 
+// A drill's saved findings, or an empty list if none are saved. It only reads, never works out or saves.
+// They are read one by one by number (1, 2, 3... until one is missing), because a list can be a moment out of date.
+const readFindings = async (activationId) => {
+  const saved = [];
+  let finding = await getFinding(activationId, 1);
+  while (finding) {
+    saved.push(finding);
+    finding = await getFinding(activationId, saved.length + 1);
+  }
+  return saved;
+};
+
 // A drill's findings. The first time, they are worked out and saved. After that, the saved ones are read.
-// They are read one by one, because a list can be a moment out of date.
 // details: what buildFindings needs. A drill without findings saves nothing and is worked out again next time.
 const loadFindings = async (details) => {
   const { drill } = details;
-  const saved = [];
-  let finding = await getFinding(drill.id, 1);
-  while (finding) {
-    saved.push(finding);
-    finding = await getFinding(drill.id, saved.length + 1);
-  }
+  const saved = await readFindings(drill.id);
   if (saved.length > 0) return saved;
 
   const findings = await buildFindings(details);
@@ -336,8 +342,10 @@ const loadFindings = async (details) => {
 // Works out everything the report shows, for a drill that has ended. Used by the report screen and by the
 // improvement plan, so the Jira review task shows the same numbers. The first time it runs for a drill,
 // it also saves the drill's findings (see loadFindings).
-// Returns { report, findings, drillName, dateText }: findings are the saved records,
+// Returns { report, findings, drillName, dateText, lastDrill, lastDate }: findings are the saved records,
 // drillName is like "Lab orders drill" and dateText like "12 Dec 2026".
+// lastDrill is the last drill of the same systems (undefined if there is none), and lastDate its date
+// written like in the tiles' "vs last ... drill, 12 Dec" line (null if there is none).
 const buildReport = async (drill, settings) => {
   const { ackDeadlineMinutes, procedureReviewMonths, timeZone } = settings;
   const lastDrill = findLastDrill(drill, await listActivations());
@@ -381,10 +389,11 @@ const buildReport = async (drill, settings) => {
     (endDay === startDay ? endedTime : `${endDay}, ${endedTime}`);
 
   let compareText = `This is the first ${systemNames} drill, so there is nothing to compare with yet.`;
+  let lastDate = null; // like "12 Dec", or null when there is no last drill
   if (lastDrill) {
     // Two drills on the same day also show the time, to tell them apart
     const sameDay = formatFullDate(lastDrill.startedAt, timeZone) === startDay;
-    const lastDate = (sameDay ? formatDateTime : formatDayMonth)(lastDrill.startedAt, timeZone);
+    lastDate = (sameDay ? formatDateTime : formatDayMonth)(lastDrill.startedAt, timeZone);
     compareText = `vs last ${systemNames} drill, ${lastDate}`;
   }
 
@@ -457,7 +466,7 @@ const buildReport = async (drill, settings) => {
     year: 'numeric',
     timeZone,
   });
-  return { report, findings, drillName: `${systemNames} drill`, dateText };
+  return { report, findings, drillName: `${systemNames} drill`, dateText, lastDrill, lastDate };
 };
 
 // ----- Close the Gaps: the improvement plan (task #54) -----
@@ -630,6 +639,74 @@ const loadPlan = async (drill, findings, settings) => {
   };
 };
 
+// ----- Close the Gaps: gaps from the last drill (task #55) -----
+// How many of the last drill's improvement tasks are fixed now. Checked in Jira every time the report opens;
+// nothing is saved.
+
+// The short line for each task: "Ward 3B acknowledged late"
+const GAP_LABELS = {
+  late: 'acknowledged late',
+  'never-acknowledged': 'never acknowledged',
+  'no-backup': 'has no backup',
+  'outdated-procedure': 'procedure out of date',
+};
+
+// One improvement task's state: 'done' when its status is in Jira's "Done" group, 'open' for any other status,
+// or 'unknown' when Jira doesn't give it back (deleted, hidden from this person, or Jira isn't answering).
+// .asUser() because a person opened the report, so they only see tasks they may browse. Needs the read:jira-work scope.
+const loadTaskStatus = async (key) => {
+  try {
+    const response = await api.asUser().requestJira(route`/rest/api/3/issue/${key}?fields=status`);
+    if (!response.ok) return 'unknown';
+    const { fields } = await response.json();
+    return fields.status.statusCategory.key === 'done' ? 'done' : 'open';
+  } catch {
+    return 'unknown';
+  }
+};
+
+// The "Gaps from the last drill" card. lastDrill and lastDate come from buildReport.
+// Returns null (no card) when there is no last drill, or none of its saved findings has a Jira task.
+// Otherwise { failedText } when Jira gave back none of the tasks,
+// or { countText, sinceText, fixedCount, items }: items are the tasks in finding order.
+const loadGaps = async (lastDrill, lastDate) => {
+  if (!lastDrill) return null;
+  let findings;
+  try {
+    // Only findings that got a Jira task from the improvement plan count
+    findings = (await readFindings(lastDrill.id)).filter((finding) => finding.jiraTaskKey);
+  } catch (error) {
+    // Storage didn't answer: the report still opens, just without this card
+    console.error(`Gaps from ${lastDrill.id}:`, error);
+    return null;
+  }
+  if (findings.length === 0) return null;
+
+  // All tasks at once. loadTaskStatus never fails, so one missing task can't stop the others.
+  const statuses = await Promise.all(findings.map((finding) => loadTaskStatus(finding.jiraTaskKey)));
+  if (statuses.every((status) => status === 'unknown')) {
+    return {
+      failedText:
+        `Couldn't check the tasks from the ${lastDate} drill. ` +
+        'They may be deleted or hidden from you, or Jira may not be answering.',
+    };
+  }
+
+  // A task Jira couldn't give back counts as not fixed
+  const fixedCount = statuses.filter((status) => status === 'done').length;
+  return {
+    countText: `${fixedCount} of ${findings.length}`,
+    sinceText: `${findings.length === 1 ? 'gap' : 'gaps'} fixed since ${lastDate}`,
+    fixedCount,
+    items: findings.map((finding, index) => ({
+      n: finding.n,
+      taskKey: finding.jiraTaskKey,
+      label: `${finding.departmentName} ${GAP_LABELS[finding.type]}`,
+      status: statuses[index], // 'done', 'open' or 'unknown'
+    })),
+  };
+};
+
 // Everything the report screen shows, ready to display. payload: { activationId }
 // Anyone who can open the command board may see it. No account IDs are sent.
 // The first time it runs for a drill, it also saves the drill's findings (see loadFindings).
@@ -644,10 +721,13 @@ resolver.define('getReadinessReport', async ({ payload }) => {
 
   // Same defaults as the Settings tab when nothing is saved yet
   const settings = (await getSettings()) ?? demoHospital.settings;
-  const { report, findings } = await buildReport(drill, settings);
-  // A drill without findings has no improvement plan
-  const plan = findings.length > 0 ? await loadPlan(drill, findings, settings) : null;
-  return { report: { ...report, plan } };
+  const { report, findings, lastDrill, lastDate } = await buildReport(drill, settings);
+  // Both ask Jira, so they run at the same time. A drill without findings has no improvement plan.
+  const [plan, gaps] = await Promise.all([
+    findings.length > 0 ? loadPlan(drill, findings, settings) : null,
+    loadGaps(lastDrill, lastDate),
+  ]);
+  return { report: { ...report, plan, gaps } };
 });
 
 // The "Create improvement plan" button. payload: { activationId }. Only Jira admins may press it.
