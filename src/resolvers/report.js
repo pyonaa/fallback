@@ -86,6 +86,10 @@ const loadResults = async (drill, deadlineSetting) => {
     .filter((item) => item.acknowledgedAt)
     .map((item) => Date.parse(item.acknowledgedAt) - startedAt);
   const onTimeCount = responseTimes.filter((time) => time < deadlineAt - startedAt).length;
+  const lateCount = responseTimes.length - onTimeCount;
+  const neverCount = acknowledgements.length - responseTimes.length;
+  // If the drill ended before the deadline, a department that never acknowledged wasn't overdue yet
+  const deadlinePassed = Date.parse(drill.endedAt) >= deadlineAt;
   const medianTime = median(responseTimes);
 
   // Recovery time runs from the drill's end to the last back-entry task that was finished
@@ -99,7 +103,7 @@ const loadResults = async (drill, deadlineSetting) => {
     total: acknowledgements.length,
     acknowledgedCount: responseTimes.length,
     onTimeCount,
-    overdueCount: acknowledgements.length - onTimeCount, // late, or never acknowledged
+    overdueCount: lateCount + (deadlinePassed ? neverCount : 0), // late, or never acknowledged by the deadline
     coverage: `${Math.round((onTimeCount / acknowledgements.length) * 100)}%`,
     // null when nobody acknowledged
     medianMinutes: medianTime === null ? null : Math.floor(medianTime / MINUTE),
@@ -366,7 +370,10 @@ const buildReport = async (drill, settings) => {
     if (a.acknowledgedAt || b.acknowledgedAt) return a.acknowledgedAt ? -1 : 1;
     return a.name.localeCompare(b.name);
   });
-  const overdue = departments.filter((department) => !department.acknowledgedAt || department.minutesLate > 0);
+  // Same rule as overdueCount in loadResults, so the names match the count
+  const overdue = departments.filter(
+    (department) => department.minutesLate > 0 || (!department.acknowledgedAt && deadlinePassed),
+  );
   const findings = await loadFindings({
     drill,
     systems,
@@ -635,7 +642,7 @@ const loadPlan = async (drill, findings, settings) => {
     buttonLabel: 'Create improvement plan',
     detail:
       `Creates an After-action review task and ${countText(findings.length, 'linked task')} in ${projectName}, ` +
-      `assigned to ${settings.improvementOwner.name}.`,
+      'assigned to the improvement owner from setup.',
   };
 };
 
