@@ -42,12 +42,6 @@ Each teammate has their own development environment (for example fio-dev or eiks
 - Sample procedures must be clearly labelled "SAMPLE, NOT CLINICAL GUIDANCE".
 - Never ask anyone to paste a Forge API token or any password into a chat.
 
-## Shared Claude account
-
-- Fio and Eiks share one Claude account. Jace uses his own.
-- At the start of every session, the person says who they are and which task number they're on. Treat the session as that person's work, and don't mix in the other person's tasks.
-- Never run two Claude Code sessions on the same branch or files at the same time.
-
 ## Forge UI rules
 - Build screens only with UI Kit components from @forge/react.
 - For tables, use DynamicTable, never Table.
