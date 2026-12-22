@@ -20,17 +20,19 @@ The sample procedures are made up. They are labelled "SAMPLE, NOT CLINICAL GUIDA
 
 - An Atlassian site where you are a site admin.
 - Jira Service Management on that site, with a service project that has the **Incident** work type.
+- On a new site, you can create the service space from the free **Basic IT service management** template.
+- At least one resolution in Jira. New sites can start with none. To add one, open Jira **Settings** → **Work items** → **Resolutions**, type "Done" and press **Add**.
 - Rovo Chat, for the Downtime Coach agent. Some new free sites don't have it. If you don't see **Chat**, everything else in Fallback still works, and the demo video shows Downtime Coach.
-- One portal-only customer account, to see the help center side. This is a person who can log in to the help center but has no Jira account. You can add one on the **Customers** page of your service project. Use an email address that has no Atlassian account yet.
+- Optional: one portal-only customer account, to see the help center side. This is a person who can log in to the help center but has no Jira account. You can add one on the **Customers** page of your service project. Use an email address that has no Atlassian account yet. You can skip this, because your own account can also acknowledge in the help center.
 
 ## 3. Install
 
 [Install Fallback on your Jira site](https://developer.atlassian.com/console/install/87240701-ec6b-4c1d-9af4-b189e3a8a4fd?signature=AYABeNh%2BEFmM4Bm%2BorZoMt4Cq%2FUAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBAfFUf5rrSiBISMb3x%2FF%2BCgAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDGXQNPbWym3WL5xdwQIBEIA7oj%2BIYIxxwEwdQ%2Bu7VZXLyoUUz5Z%2Fqc70pcf8%2B4cloza%2FOUKC8341kOcWLXtSv7Uk3NHz3OTPXy9JC8wAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgE0M3TYR6DbiwdIlfLPtqMpAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMYHvbBtN5Kxzn6IZ%2FAgEQgDuEVilDBDEteJ4HBVyMU9pOSTqK4YGq2fGKaheR7TuveOg6B%2FShvTeOzmC83%2FqeC%2F4fh8dQGn0EV2RnjQAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAWx4LiC1m3qyzfROoouRO7MAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAz6EaZlm1BaVUkSOZcCARCAOy626Z84Xc458Zlc%2BHPxcNeoWnEKPA9%2FZQnZ1e1Zgu9FzIUbDe4U8QWECtd6d0S6lPAa57ixj2Ogp8o0AgAAAAAMAAAQAAAAAAAAAAAAAAAAADIvTqR0U7wKgT5k4kHIfyT%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADL%2FdfcVHaMbG0AF6eo%2FybuVu9OEpza7Pa7FqQH%2B3OTMwEfsLIWJFYne24%2FTtp02PgpxxmdGbLyrEtyMdjuqYhc%2B1Lo%3D&product=jira)
 
 1. Open the installation link.
-2. Choose your site.
-3. Choose Jira.
-4. Approve the permissions.
+2. Press **Get app**.
+3. Choose your site.
+4. Check the permissions and press **Install**. It takes about a minute, then shows "Installation successful".
 
 ## 4. Load the demo hospital
 
@@ -46,13 +48,15 @@ You are now the coordinator and backup for the sample departments, shown under s
 
 To start over later, press **Reset** on the same tab, then **Delete everything**. This deletes everything Fallback has saved on your site.
 
-### Give one department to your portal customer
+### Give one department to your portal customer (optional)
 
 This lets your portal customer acknowledge for Ward 3B.
 
 1. Find the customer's account ID. While logged in as the site admin, open this address in your browser, with your own site name and the customer's email address:
 
    `https://<your-site>.atlassian.net/rest/api/3/user/search?query=<customer-email>`
+
+   If the page shows only [], wait a minute or two and reload. Jira needs a moment to find a new customer.
 
 2. Copy the value after `accountId`. For a portal-only customer it starts with `qm:`. Copy that part too.
 3. In **Fallback setup**, open the **Departments** tab.
@@ -90,11 +94,11 @@ Emergency moves to **Acknowledged**.
 
 ### Acknowledge from the help center
 
-1. Open a private browser window, or use your phone.
-2. Go to `https://<your-site>.atlassian.net/servicedesk/customer/portals` and log in as your portal customer.
-3. The Fallback banner shows DRILL and "Lab orders is down". Ward 3B is under **Needs you now**.
+1. Use your own account in the same browser, or your portal customer in a private window or on your phone.
+2. Go to `https://<your-site>.atlassian.net/servicedesk/customer/portals`. Log in if asked.
+3. Scroll down. The Fallback banner is near the bottom of the page. It shows DRILL and "Lab orders is down". Ward 3B is under **Needs you now**.
 4. Press **Open procedure** to read the steps, then **Close**.
-5. Press **Acknowledge for Ward 3B**.
+5. Press **Acknowledge for Ward 3B**. With your own account, acknowledge only Ward 3B and leave ICU waiting.
 
 Ward 3B moves to **On paper**. The command board shows it as acknowledged after its next refresh.
 
@@ -157,7 +161,7 @@ Use a test incident for this. Don't type any patient details.
 
 1. In your service project, create a work item with the type **Incident**.
 2. In **Affected services**, choose the service that is down. If your site has no services, or your plan doesn't include them, leave it empty. The next steps still work.
-3. Open the incident and find the **Fallback** panel. If the panel isn't on the incident at all, open it from the app icons under the incident's title. If the Fallback panel only shows on some incidents, open the panel's ⋯ menu and choose **Show for all work items**. Only Jira admins see this option.
+3. Open the incident and find the **Fallback** panel. If the panel isn't on the incident at all, open it from the Fallback button under the incident's title. If the Fallback panel only shows on some incidents, open the panel's ⋯ menu and choose **Show for all work items**. Only Jira admins see this option.
 4. The first time, Fallback doesn't know which system your service belongs to. Under **Which system is down?**, choose Lab orders.
 5. If you chose one service, keep **Remember this service for Lab orders** ticked.
 6. Press **Activate**.
@@ -214,7 +218,7 @@ Set a password for them yourself:
 
 **The incident panel doesn't show**
 
-- If the panel isn't on the incident at all, open it from the app icons under the incident's title.
+- If the panel isn't on the incident at all, open it from the Fallback button under the incident's title.
 - If the Fallback panel only shows on some incidents, open the panel's ⋯ menu and choose **Show for all work items**. You need to be a Jira admin.
 - Check the work type. Fallback only works with types named "Incident" or "[System] Incident". Renamed or translated types don't work.
 
