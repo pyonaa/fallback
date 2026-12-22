@@ -20,12 +20,12 @@ The sample procedures are made up. They are labelled "SAMPLE, NOT CLINICAL GUIDA
 
 - An Atlassian site where you are a site admin.
 - Jira Service Management on that site, with a service project that has the **Incident** work type.
-- Rovo turned on, for the Downtime Coach agent.
+- Rovo Chat, for the Downtime Coach agent. Some new free sites don't have it. If you don't see **Chat**, everything else in Fallback still works, and the demo video shows Downtime Coach.
 - One portal-only customer account, to see the help center side. This is a person who can log in to the help center but has no Jira account. You can add one on the **Customers** page of your service project. Use an email address that has no Atlassian account yet.
 
 ## 3. Install
 
-INSTALLATION LINK: to be added after the production deploy
+[Install Fallback on your Jira site](https://developer.atlassian.com/console/install/87240701-ec6b-4c1d-9af4-b189e3a8a4fd?signature=AYABeNh%2BEFmM4Bm%2BorZoMt4Cq%2FUAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBAfFUf5rrSiBISMb3x%2FF%2BCgAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDGXQNPbWym3WL5xdwQIBEIA7oj%2BIYIxxwEwdQ%2Bu7VZXLyoUUz5Z%2Fqc70pcf8%2B4cloza%2FOUKC8341kOcWLXtSv7Uk3NHz3OTPXy9JC8wAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgE0M3TYR6DbiwdIlfLPtqMpAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMYHvbBtN5Kxzn6IZ%2FAgEQgDuEVilDBDEteJ4HBVyMU9pOSTqK4YGq2fGKaheR7TuveOg6B%2FShvTeOzmC83%2FqeC%2F4fh8dQGn0EV2RnjQAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAWx4LiC1m3qyzfROoouRO7MAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAz6EaZlm1BaVUkSOZcCARCAOy626Z84Xc458Zlc%2BHPxcNeoWnEKPA9%2FZQnZ1e1Zgu9FzIUbDe4U8QWECtd6d0S6lPAa57ixj2Ogp8o0AgAAAAAMAAAQAAAAAAAAAAAAAAAAADIvTqR0U7wKgT5k4kHIfyT%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADL%2FdfcVHaMbG0AF6eo%2FybuVu9OEpza7Pa7FqQH%2B3OTMwEfsLIWJFYne24%2FTtp02PgpxxmdGbLyrEtyMdjuqYhc%2B1Lo%3D&product=jira)
 
 1. Open the installation link.
 2. Choose your site.
@@ -171,7 +171,7 @@ The panel now shows LIVE and the status of each department.
 
 To finish:
 
-1. Resolve the incident. Recovery starts by itself, but Jira can take a few minutes to tell Fallback.
+1. Resolve the incident. If the resolution list is empty, see section 8. Recovery starts by itself, but Jira can take a few minutes to tell Fallback.
 2. Log back-entry on the command board, like in the drill. The downtime closes when every department is done.
 
 If Fallback remembered your service, the next incident with that service starts its downtime by itself, usually within a few minutes. To start it straight away, press **Activate now** on the panel.
@@ -217,6 +217,14 @@ Set a password for them yourself:
 - If the panel isn't on the incident at all, open it from the app icons under the incident's title.
 - If the Fallback panel only shows on some incidents, open the panel's ⋯ menu and choose **Show for all work items**. You need to be a Jira admin.
 - Check the work type. Fallback only works with types named "Incident" or "[System] Incident". Renamed or translated types don't work.
+
+**The incident can't be resolved because the resolution list is empty**
+
+New Jira sites can start with no resolutions. You need to be a Jira admin.
+
+1. Open Jira **Settings** → **Work items** → **Resolutions**.
+2. Add one, for example "Done".
+3. Go back to the incident and resolve it. Recovery then starts by itself.
 
 **Downtime Coach doesn't appear in Rovo**
 
